@@ -41,12 +41,13 @@ function Row({ member }: { member: Member }) {
   const t = useT(AR);
   const lang = useLang();
   return (
+    // Each cell names its column (`data-label`): below the wide layout a row is a card, its cells labelled lines (styles.css).
     <tr>
-      <td>{member.name === null ? t("No name given") : <bdi>{member.name}</bdi>}</td>
-      <td>{!member.contactShared ? t("Not shared") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}</td>
-      <td>{!member.contactShared ? t("Not shared") : member.email === null ? t("None") : <bdi dir="ltr">{member.email}</bdi>}</td>
-      <td>{member.stamps}</td>
-      <td>
+      <td data-label={t("Name")}>{member.name === null ? t("No name given") : <bdi>{member.name}</bdi>}</td>
+      <td data-label={t("Mobile number")}>{!member.contactShared ? t("Not shared") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}</td>
+      <td data-label={t("Email")}>{!member.contactShared ? t("Not shared") : member.email === null ? t("None") : <bdi dir="ltr">{member.email}</bdi>}</td>
+      <td data-label={t("Stamps")}>{member.stamps}</td>
+      <td data-label={t("Joined")}>
         <time dateTime={member.joinedAt}>{dateFormat(lang, { dateStyle: "medium" }).format(new Date(member.joinedAt))}</time>
       </td>
     </tr>
@@ -95,7 +96,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
           <p className="empty">{query === "" ? t("No members yet. Customers who sign up with your café's QR code appear here.") : t("No members match this search.")}</p>
         ) : (
           <div className="table-scroll">
-            <table>
+            <table className="members-table">
               <caption>{t("Members, page {page} of {pages}", { page: String(page), pages: String(pages) })}</caption>
               <thead>
                 <tr>
