@@ -199,7 +199,8 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.e2e == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The tests alone take about 18 minutes since the Members screens (789 tests); setup comes on top.
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
