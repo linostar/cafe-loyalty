@@ -217,7 +217,7 @@ describe("signup", () => {
   it("keeps everything typed when the email is not an address, and makes no card", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
     const phone = uniquePhone();
-    const response = await join(app, code, phone, { email: "nour@example", offers: "yes" });
+    const response = await join(app, code, phone, { email: "nour@example", offers: "yes", notice: "2" });
     expect(response.statusCode).toBe(400);
     expect(response.body).toContain('<p class="field-error" id="email-error" role="alert">Enter an email address in Latin letters');
     expect(response.body).toMatch(/id="email" name="email" type="email" autocomplete="email" dir="ltr" value="nour@example" aria-describedby="email-hint email-error" aria-invalid="true"/);
@@ -225,7 +225,7 @@ describe("signup", () => {
     expect(response.body).toContain('name="offers" value="yes" checked');
     expect(response.body).toMatch(/name="privacy" value="yes" required aria-describedby="privacy-text" checked/);
     // Offers start ticked, but a customer who unticked them gets the form back unticked (AC 4).
-    const unticked = await join(app, code, uniquePhone(), { email: "nour@example" });
+    const unticked = await join(app, code, uniquePhone(), { email: "nour@example", notice: "2" });
     expect(unticked.statusCode).toBe(400);
     expect(unticked.body).toContain('<input type="checkbox" name="offers" value="yes"> ');
     expect(unticked.body).not.toContain('name="offers" value="yes" checked');
