@@ -841,6 +841,11 @@ form > .actions {
   flex: 1 1 14rem;
 }
 
+/* The Members page's search, set apart from the count and table it filters. */
+.members-search {
+  margin-block-end: var(--space-5);
+}
+
 /* A café row: its name, then its badges and figures, each on its own line. */
 .cafe-row {
   display: grid;

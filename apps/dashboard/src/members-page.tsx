@@ -155,7 +155,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
       <form
         ref={form}
         role="search"
-        className="stack"
+        className="stack members-search"
         onSubmit={(event) => {
           event.preventDefault();
           setRequest({ query: typed.trim(), page: 1 });
