@@ -196,6 +196,7 @@ export {
   type DiscountKind,
 } from "./campaigns.js";
 export { PRODUCT_NAME } from "./brand.js";
+export { MEMBERS_PAGE_SIZE, memberSchema, membersPageSchema, membersRequestSchema, type Member, type MembersPage, type MembersRequest } from "./members.js";
 export { FEEDBACK_PAGE_SIZE, feedbackInboxSchema, feedbackItemSchema, feedbackReadSchema, type FeedbackInbox, type FeedbackItem } from "./feedback.js";
 export {
   ADMIN_PAYMENTS_SHOWN,

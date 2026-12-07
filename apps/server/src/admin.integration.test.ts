@@ -199,6 +199,7 @@ describe("operator accounts (AC 39)", () => {
       "POST /api/admin/cafes",
       "POST /api/admin/cafes/:id/invites",
       "POST /api/admin/cafes/:id/invites/revoke",
+      "POST /api/admin/cafes/:id/members",
       "POST /api/admin/cafes/:id/payments",
       "POST /api/admin/cafes/:id/payments/:paymentId/void",
       "POST /api/admin/password",

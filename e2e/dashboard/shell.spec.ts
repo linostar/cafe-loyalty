@@ -30,7 +30,7 @@ const SIGNED_IN = {
   "GET /api/cafe/visit-hours": reply(200, visitHours(Array.from({ length: 7 }, () => Array.from({ length: 24 }, (_, hour) => 100 + hour)))),
 };
 
-for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/results", "/account"]) {
+for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/results", "/members", "/account"]) {
   test(`fits a 360 px phone screen when signed in at ${path}, within the Content-Security-Policy`, async ({ page }) => {
     const refused = cspViolations(page);
     await page.unrouteAll();

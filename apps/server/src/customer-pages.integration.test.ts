@@ -32,8 +32,8 @@ async function join(app: FastifyInstance, code: string, phone: string, extra: Re
 const secretOf = (response: LightMyRequestResponse): string => /^\/c\/([A-Za-z0-9_-]{43})\?/.exec(String(response.headers.location))?.[1] ?? "missing";
 
 async function cardRow(secret: string) {
-  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date }>(
-    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at FROM app.cards WHERE web_secret_hash = $1",
+  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date; privacy_notice_version: number }>(
+    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at, privacy_notice_version FROM app.cards WHERE web_secret_hash = $1",
     [hashToken(secret)],
   );
   return rows[0];
@@ -77,10 +77,10 @@ describe("signup page", () => {
 describe("signup", () => {
   it("creates a card linked to the number, which is stored only as a hash and ciphertext (AC 4, 6)", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
-    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦");
+    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦", { notice: "2" });
     expect(response.statusCode).toBe(303);
     const card = await cardRow(secretOf(response));
-    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null });
+    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null, privacy_notice_version: 2 });
     expect(card?.privacy_accepted_at).toBeInstanceOf(Date);
     const { rows } = await context.admin.query<{ phone_lookup: Buffer; phone_ciphertext: Buffer; phone_key_id: string }>(
       "SELECT phone_lookup, phone_ciphertext, phone_key_id FROM app.customers WHERE id = $1",
@@ -92,14 +92,43 @@ describe("signup", () => {
     expect(await auditActions(owner.cafeId)).toContain("card.created");
   });
 
+  it("records the privacy notice the form showed: a form from before the notice field, or with no known version, counts as notice 1", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=en` })).body).toContain('<input type="hidden" name="notice" value="2">');
+    const recorded = async (extra: Record<string, string>) => (await cardRow(secretOf(await join(app, code, uniquePhone(), extra))))?.privacy_notice_version;
+    expect(await recorded({ notice: "2" })).toBe(2);
+    // A page opened before the deploy has no field: its holder accepted notice 1, which keeps the number from the café.
+    expect(await recorded({})).toBe(1);
+    expect(await recorded({ notice: "1" })).toBe(1);
+    for (const notice of ["3", "0", "", "2x", "02.0", "999"]) {
+      expect({ notice, recorded: await recorded({ notice }) }).toEqual({ notice, recorded: 1 });
+    }
+  });
+
+  it("clears the privacy tick on a form sent back with an error when it was given under an older notice", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    const ticked = /<input type="checkbox" name="privacy" value="yes"[^>]* checked>/;
+    const returned = async (extra: Record<string, string>) => {
+      const response = await join(app, code, uniquePhone(), { email: "not an email", ...extra });
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toContain('<input type="hidden" name="notice" value="2">');
+      return response.body;
+    };
+    // Ticked under the current notice: kept, so only the email needs fixing.
+    expect(await returned({ notice: "2" })).toMatch(ticked);
+    // Ticked under notice 1 (or a form from before the field): the page now shows notice 2, which must be accepted anew.
+    expect(await returned({ notice: "1" })).not.toMatch(ticked);
+    expect(await returned({})).not.toMatch(ticked);
+  });
+
   it("asks for the holder's name and the number's country code, stores the name on the card, and never logs or audits it", async () => {
     const { app, code, owner, logs } = await cafeWithJoinCode();
     const page = await app.inject({ method: "GET", url: `/join/${code}?lang=en` });
     expect(page.body).toMatch(/<input id="name" name="name" type="text" autocomplete="name" required maxlength="60" value="" aria-describedby="name-hint">/);
     expect(page.body).toMatch(/<input id="country-code" name="countryCode" type="text" inputmode="tel" autocomplete="tel-country-code" dir="ltr" required value="\+961" aria-describedby="country-code-hint">/);
     expect(page.body).toContain("+961 is Lebanon.");
-    expect(page.body).toContain("The café sees your card and your name, not your number.");
-    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("يرى المقهى بطاقتك واسمك لا رقمك.");
+    expect(page.body).toContain(" can also see your number and recovery email");
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("ويمكن لمالك المقهى");
     const holderOf = async (response: LightMyRequestResponse) =>
       (await context.admin.query<{ holder_name: string | null }>("SELECT holder_name FROM app.cards WHERE web_secret_hash = $1", [hashToken(secretOf(response))])).rows[0]?.holder_name;
     const phoneOf = async (response: LightMyRequestResponse) => {
@@ -188,7 +217,7 @@ describe("signup", () => {
   it("keeps everything typed when the email is not an address, and makes no card", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
     const phone = uniquePhone();
-    const response = await join(app, code, phone, { email: "nour@example", offers: "yes" });
+    const response = await join(app, code, phone, { email: "nour@example", offers: "yes", notice: "2" });
     expect(response.statusCode).toBe(400);
     expect(response.body).toContain('<p class="field-error" id="email-error" role="alert">Enter an email address in Latin letters');
     expect(response.body).toMatch(/id="email" name="email" type="email" autocomplete="email" dir="ltr" value="nour@example" aria-describedby="email-hint email-error" aria-invalid="true"/);
@@ -196,7 +225,7 @@ describe("signup", () => {
     expect(response.body).toContain('name="offers" value="yes" checked');
     expect(response.body).toMatch(/name="privacy" value="yes" required aria-describedby="privacy-text" checked/);
     // Offers start ticked, but a customer who unticked them gets the form back unticked (AC 4).
-    const unticked = await join(app, code, uniquePhone(), { email: "nour@example" });
+    const unticked = await join(app, code, uniquePhone(), { email: "nour@example", notice: "2" });
     expect(unticked.statusCode).toBe(400);
     expect(unticked.body).toContain('<input type="checkbox" name="offers" value="yes"> ');
     expect(unticked.body).not.toContain('name="offers" value="yes" checked');

@@ -45,7 +45,7 @@ const SIGNED_IN = {
   }),
 };
 
-for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/account"]) {
+for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"]) {
   test(`works in Arabic at ${path}`, async ({ page }) => {
     await mockApi(page, SIGNED_IN);
     await page.goto(path);
@@ -66,7 +66,7 @@ for (const path of ["/", `/signup#invite=${FAKE_TOKEN}`, "/forgot-password", `/r
   });
 }
 
-for (const path of ["/admin", `/admin/cafes/${SESSION.cafe.id}`, "/admin/cafes/new", "/admin/password"]) {
+for (const path of ["/admin", `/admin/cafes/${SESSION.cafe.id}`, "/admin/cafes/new", "/admin/password", `/admin/cafes/${SESSION.cafe.id}/members`]) {
   test(`works in Arabic on the operator's admin screen at ${path}`, async ({ page }) => {
     await mockApi(page, {
       "GET /api/admin/session": reply(200, { operator: { id: "c01c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", email: "operator@example.com" } }),

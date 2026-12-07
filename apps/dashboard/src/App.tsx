@@ -28,6 +28,7 @@ import { DevicesPage } from "./devices-page.js";
 import { useFocusOnChange } from "./forms.js";
 import { LangProvider, LanguageSwitch, dateFormat, useApiText, useCommonT, useLang, useT } from "./i18n.js";
 import { InboxPage } from "./inbox-page.js";
+import { MembersPage } from "./members-page.js";
 import { ResultsPage } from "./results-page.js";
 import { ReviewPage } from "./review-page.js";
 import { PrintQrPage, SetupChecklist, SetupWizard } from "./setup.js";
@@ -51,6 +52,7 @@ const AR = {
   Review: "المراجعة",
   Inbox: "الوارد",
   Results: "النتائج",
+  Members: "الأعضاء",
   Account: "الحساب",
   Dashboard: "لوحة التحكم",
   Admin: "الإدارة",
@@ -123,6 +125,7 @@ const DAILY_PAGES = [
 ] as const;
 const MORE_PAGES = [
   { path: "/results", label: "Results" },
+  { path: "/members", label: "Members" },
   { path: "/cafe", label: "Café" },
   { path: "/campaigns", label: "Campaigns" },
   { path: "/staff", label: "Staff" },
@@ -140,6 +143,7 @@ const OWNER_PAGES = [
   { path: "/review", label: "Review" },
   { path: "/inbox", label: "Inbox" },
   { path: "/results", label: "Results" },
+  { path: "/members", label: "Members" },
   { path: "/account", label: "Account" },
 ] as const;
 
@@ -867,6 +871,9 @@ function OwnerArea({ path }: { path: OwnerPath | null }) {
           break;
         case "/results":
           content = <ResultsPage />;
+          break;
+        case "/members":
+          content = <MembersPage endpoint="/api/members" />;
           break;
         case "/account":
           content = <AccountPage session={state.session} onSignedOut={signOut} />;
