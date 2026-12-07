@@ -29,8 +29,27 @@ export const visitHours = (visits: number[][] = Array.from({ length: 7 }, () => 
   visits,
 });
 
+/**
+ * A Members page (fake data only): two members on the privacy notice that shares their number and email (one with a
+ * long email, the widest a row gets), one on the first notice (name only), one without a name, and pages after it.
+ */
+export const MEMBERS = {
+  items: [
+    { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Test Member One", phone: "+96170000001", email: "a.rather.long.address.for.testing.widths@example.com", contactShared: true, stamps: 7, joinedAt: "2026-10-08T09:00:00.000Z" },
+    { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", name: "عضو تجريبي", phone: "+96170000002", email: null, contactShared: true, stamps: 2, joinedAt: "2026-10-07T09:00:00.000Z" },
+    { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f03", name: "Test Member Three", phone: null, email: null, contactShared: false, stamps: 0, joinedAt: "2026-09-20T09:00:00.000Z" },
+    { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f04", name: null, phone: null, email: null, contactShared: false, stamps: 4, joinedAt: "2026-09-01T09:00:00.000Z" },
+  ],
+  total: 60,
+  page: 1,
+  pageSize: 25,
+};
+
 /** What the home page's own requests get unless a test says otherwise: a café on its pilot plan, every wallet card update going through, no visits. */
 const DEFAULTS: Readonly<Record<string, Handler>> = {
+  // The Members pages, the owner's and the operator's.
+  "POST /api/members": reply(200, MEMBERS),
+  [`POST /api/admin/cafes/${SESSION.cafe.id}/members`]: reply(200, MEMBERS),
   "GET /api/cafe": reply(200, {
     cafe: { id: SESSION.cafe.id, name: SESSION.cafe.name, catalogVersion: 1, minMarginPercent: 0, winBack: { discount: null, cooldownDays: 30 }, googleReviewUrl: null, plan: "pilot" },
     program: null,

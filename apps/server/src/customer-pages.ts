@@ -10,7 +10,7 @@ import { APPLE_PASS_LAYOUT_VERSION, applePassToken, buildApplePass, type ApplePa
 import type { BackgroundTasks } from "./background.js";
 import { hashToken, newToken } from "./credentials.js";
 import { emailLookup, encryptPhone, phoneLookup, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
-import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, cardStyle, count, customerCsp, pickLang, t, type Lang, type MessageKey } from "./customer-html.js";
+import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, PRIVACY_NOTICE_VERSION, cardStyle, count, customerCsp, pickLang, t, type Lang, type MessageKey } from "./customer-html.js";
 import { cardSettingsView, cardView, deletedView, errorView, feedbackView, joinView, recoverView, restoreView, restoredView, undoEmailView, type FeedbackView, type JoinView, type NextStep, type SettingsSection } from "./customer-views.js";
 import { audit, now, secondsFromNow } from "./db-helpers.js";
 import { GOOGLE_LOGO_PNG, GOOGLE_WALLET_BADGES, googleSaveUrl } from "./google-pass.js";
@@ -463,6 +463,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         email,
         email_lookup: email === null ? null : emailLookup(secrets, email),
         holder_name: holderName,
+        // The notice this form showed, so the Members page knows what the holder agreed the café sees.
+        privacy_notice_version: PRIVACY_NOTICE_VERSION,
       };
       // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently.
       const linked = await trx

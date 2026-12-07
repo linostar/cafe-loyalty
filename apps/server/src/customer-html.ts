@@ -101,6 +101,15 @@ export function cardStyle(colors: CardColors, stampMaskPath: string | null = nul
   return rules.length === 0 ? undefined : rules.join("");
 }
 
+/**
+ * The privacy notice the signup page shows (`privacyText`), recorded on each new card (migration 0042). Version 2 says
+ * the owner and the operator see the number and recovery email; the Members page shows them only from this version.
+ * Change the notice's meaning only with a new version, and keep what an older one allows.
+ */
+export const PRIVACY_NOTICE_VERSION = 2;
+/** The first notice that lets the owner and the operator see a card's number and email (the Members page). */
+export const CONTACT_SHARED_FROM_VERSION = 2;
+
 /** Strings for the customer pages. `{name}` style placeholders are filled by `t`. */
 const MESSAGES = {
   en: {
@@ -118,7 +127,7 @@ const MESSAGES = {
     phoneHint: "For example 70 123 456. The café uses it to find your card when you forget your phone.",
     privacyTitle: "Privacy",
     privacyText:
-      "{operator} keeps your number encrypted, with your name, stamps and visits at {cafe}, only to run your loyalty card. The café sees your card and your name, not your number. If you tick the offers box, {cafe} may show offers on your card; you can turn them off in your card's settings. You can add an email to restore your card on a new phone, and you can delete your card at any time from its page.",
+      "{operator} keeps your number encrypted, with your name, stamps and visits at {cafe}, only to run your loyalty card. The café's staff see your card and your name. The café's owner and {operator} can also see your number and recovery email, to find your card and help you with it. If you tick the offers box, {cafe} may show offers on your card; you can turn them off in your card's settings. You can add an email to restore your card on a new phone, and you can delete your card at any time from its page.",
     privacyAccept: "I have read the privacy notice and want a card.",
     joinButton: "Get my card",
     joinEmailLabel: "Recovery email (optional)",
@@ -226,7 +235,7 @@ const MESSAGES = {
     phoneHint: "مثلاً ⁦70 123 456⁩. يستخدمه المقهى للعثور على بطاقتك إذا نسيت هاتفك.",
     privacyTitle: "الخصوصية",
     privacyText:
-      "يحتفظ {operator} برقمك مشفّراً، مع اسمك وأختامك وزياراتك في {cafe}، فقط لتشغيل بطاقة الولاء. يرى المقهى بطاقتك واسمك لا رقمك. إذا وضعت علامة في مربع العروض، قد يعرض {cafe} عروضاً على بطاقتك، ويمكنك إيقافها من إعدادات بطاقتك. يمكنك إضافة بريد إلكتروني لاستعادة بطاقتك على هاتف جديد، ويمكنك حذف بطاقتك في أي وقت من صفحتها.",
+      "يحتفظ {operator} برقمك مشفّراً، مع اسمك وأختامك وزياراتك في {cafe}، فقط لتشغيل بطاقة الولاء. يرى موظفو المقهى بطاقتك واسمك. ويمكن لمالك المقهى و{operator} أيضاً رؤية رقمك وبريد الاستعادة، للعثور على بطاقتك ومساعدتك بها. إذا وضعت علامة في مربع العروض، قد يعرض {cafe} عروضاً على بطاقتك، ويمكنك إيقافها من إعدادات بطاقتك. يمكنك إضافة بريد إلكتروني لاستعادة بطاقتك على هاتف جديد، ويمكنك حذف بطاقتك في أي وقت من صفحتها.",
     privacyAccept: "قرأت إشعار الخصوصية وأريد بطاقة.",
     joinButton: "أعطني بطاقتي",
     joinEmailLabel: "بريد الاستعادة (اختياري)",

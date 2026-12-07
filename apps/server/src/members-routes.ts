@@ -1,0 +1,106 @@
+import { withCafe, type AuditActorType, type Database } from "@cafe-loyalty/db";
+import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
+import type { FastifyInstance } from "fastify";
+import { sql, type Kysely, type Transaction } from "kysely";
+import { z } from "zod";
+import { operatorOf, ownerOf } from "./access.js";
+import { decryptPhone, phoneLookup, type CustomerSecrets } from "./customer-crypto.js";
+import { CONTACT_SHARED_FROM_VERSION } from "./customer-html.js";
+import { audit } from "./db-helpers.js";
+import { parseInput } from "./http-errors.js";
+
+export interface MembersRoutesOptions {
+  db: Kysely<Database>;
+  /** The phone lookup pepper (full-number search) and encryption keys (the numbers shown). */
+  secrets: CustomerSecrets;
+}
+
+const idParams = z.object({ id: z.uuid("Use a café from the list.") });
+
+/** `text` as an ILIKE pattern matching it anywhere, its own %, _ and \ matched as themselves. */
+const containing = (text: string): string => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
+/**
+ * A page of the café's members (cards), newest first, in the café's transaction, and an audit entry for the view (no
+ * query, no personal data). A search is a full phone number (matched by its lookup hash, through this café's cards), or
+ * else part of a name or email. A card whose holder accepted the first privacy notice shows only its name: its number and
+ * email are neither returned nor searched, so a search cannot tell that they belong to it either.
+ */
+export async function loadMembers(
+  trx: Transaction<Database>,
+  secrets: CustomerSecrets,
+  request: MembersRequest,
+  actor: { cafeId: string; actorType: AuditActorType; actorId: string },
+): Promise<MembersPage> {
+  const text = request.query ?? "";
+  const phone = text === "" ? null : normalizePhoneInput(text);
+  const shared = sql<boolean>`cards.privacy_notice_version >= ${CONTACT_SHARED_FROM_VERSION}`;
+  let cards = trx.selectFrom("cards").leftJoin("customers", "customers.id", "cards.customer_id");
+  if (phone !== null) {
+    cards = cards.where("customers.phone_lookup", "=", phoneLookup(secrets, phone)).where(shared);
+  } else if (text !== "") {
+    const pattern = containing(text);
+    cards = cards.where(sql<boolean>`(cards.holder_name ILIKE ${pattern} OR (cards.email ILIKE ${pattern} AND ${shared}))`);
+  }
+  const { total } = await cards.select(sql<string>`count(*)`.as("total")).executeTakeFirstOrThrow();
+  const rows = await cards
+    .select([
+      "cards.id",
+      "cards.holder_name",
+      "cards.email",
+      "cards.stamps",
+      "cards.created_at",
+      "customers.phone_ciphertext",
+      "customers.phone_key_id",
+      shared.as("contact_shared"),
+    ])
+    .orderBy("cards.created_at", "desc")
+    .orderBy("cards.id", "desc")
+    .limit(MEMBERS_PAGE_SIZE)
+    .offset((request.page - 1) * MEMBERS_PAGE_SIZE)
+    .execute();
+  await audit(trx, { ...actor, action: "members.viewed", entityType: "cafe", entityId: actor.cafeId, changes: { page: request.page, searched: text !== "" } });
+  return {
+    items: rows.map((row) => ({
+      cardId: row.id,
+      name: row.holder_name,
+      phone: row.contact_shared && row.phone_ciphertext !== null && row.phone_key_id !== null ? decryptPhone(secrets, row.phone_key_id, row.phone_ciphertext) : null,
+      email: row.contact_shared ? row.email : null,
+      contactShared: row.contact_shared,
+      stamps: row.stamps,
+      joinedAt: row.created_at.toISOString(),
+    })),
+    total: Number(total),
+    page: request.page,
+    pageSize: MEMBERS_PAGE_SIZE,
+  };
+}
+
+/**
+ * The Members page: the café's cards with their holders' names, numbers and emails, for the owner (`POST /members`) and
+ * the operator (`POST /admin/cafes/:id/members`), never a device. POST, so what is searched stays out of addresses.
+ */
+export function membersRoutes(app: FastifyInstance, options: MembersRoutesOptions, done: (error?: Error) => void): void {
+  const { db, secrets } = options;
+
+  app.post("/members", { config: { access: "owner" } }, async (request) => {
+    const owner = ownerOf(request);
+    const body = parseInput(membersRequestSchema, request.body);
+    return withCafe(db, owner.cafeId, (trx) => loadMembers(trx, secrets, body, { cafeId: owner.cafeId, actorType: "owner", actorId: owner.ownerId }));
+  });
+
+  app.post("/admin/cafes/:id/members", { config: { access: "operator" } }, async (request) => {
+    const operator = operatorOf(request);
+    const { id } = parseInput(idParams, request.params);
+    const body = parseInput(membersRequestSchema, request.body);
+    return withCafe(db, id, async (trx) => {
+      // The one café id from a route (CLAUDE.md, Results and plans): checked to exist inside its own withCafe.
+      if ((await trx.selectFrom("cafes").select("id").where("id", "=", id).executeTakeFirst()) === undefined) {
+        throw new ApiError("NOT_FOUND", apiText("This café no longer exists. Reload the list."));
+      }
+      return loadMembers(trx, secrets, body, { cafeId: id, actorType: "operator", actorId: operator.operatorId });
+    });
+  });
+
+  done();
+}

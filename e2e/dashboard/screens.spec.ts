@@ -139,7 +139,7 @@ const ADMIN = {
   }),
 };
 
-const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/account"] as const;
+const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"] as const;
 
 /** A new café's Home, in its setup wizard (D1), and a set-up one's with the checklist of what is left (D22). */
 const NEW_CAFE = { ...SIGNED_IN, "GET /api/cafe": reply(200, { ...CAFE, cafe: { ...CAFE.cafe, setupFinishedAt: null, signupQrPrintedAt: null } }) };
@@ -149,7 +149,7 @@ const CHECKLIST = {
 };
 /** The wizard's way on, whatever its label (Next, or Skip this step) and language. */
 const nextStep = (page: Page) => page.locator(".setup-wizard .actions button.primary");
-const ADMIN_PATHS = ["/admin", `/admin/cafes/${SESSION.cafe.id}`, "/admin/cafes/new", "/admin/password"] as const;
+const ADMIN_PATHS = ["/admin", `/admin/cafes/${SESSION.cafe.id}`, "/admin/cafes/new", "/admin/password", `/admin/cafes/${SESSION.cafe.id}/members`] as const;
 const SIGNED_OUT_PATHS = ["/", `/signup#invite=${FAKE_TOKEN}`, "/forgot-password", `/reset-password#token=${FAKE_TOKEN}`, "/admin"] as const;
 const WIDTHS = [1440, 1024, 390] as const;
 /** The browser locale that makes the dashboard pick each language (it follows the browser's languages). */
@@ -233,6 +233,7 @@ for (const { lang, locale } of LANGS) {
         ["admin-cafe", ADMIN_PATHS[1]],
         ["admin-new-cafe", ADMIN_PATHS[2]],
         ["admin-password", ADMIN_PATHS[3]],
+        ["admin-members", ADMIN_PATHS[4]],
       ] as const) {
         test(`operator signed in at ${path}`, async ({ page }, testInfo) => {
           await mockApi(page, ADMIN);

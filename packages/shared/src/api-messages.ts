@@ -137,6 +137,8 @@ export const API_MESSAGES_AR = {
   "This card has {stamps} of the {required} stamps a reward needs. Add stamps first.": "في هذه البطاقة {stamps} من الأختام، والمكافأة تحتاج {required}. أضف أختاماً أولاً.",
   "This event was already accepted or discarded. Reload the list.": "قُبل هذا الحدث أو أُهمل من قبل. أعد تحميل القائمة.",
   "This list position is not valid. Reload the list.": "موضع القائمة هذا غير صالح. أعد تحميل القائمة.",
+  "Search with at most 254 characters.": "ابحث بـ 254 حرفاً على الأكثر.",
+  "Use a page number from the list.": "استخدم رقم صفحة من القائمة.",
   "Enter the number in international form, e.g. +96170123456.": "أدخل الرقم بالصيغة الدولية، مثل ‎+96170123456.",
   "This signup link is incomplete. Scan the café's code again.": "رابط التسجيل هذا ناقص. امسح رمز المقهى مجدداً.",
   "Signature must be 64 bytes, base64url-encoded.": "يجب أن يكون التوقيع 64 بايت بترميز base64url.",

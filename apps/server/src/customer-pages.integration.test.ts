@@ -32,8 +32,8 @@ async function join(app: FastifyInstance, code: string, phone: string, extra: Re
 const secretOf = (response: LightMyRequestResponse): string => /^\/c\/([A-Za-z0-9_-]{43})\?/.exec(String(response.headers.location))?.[1] ?? "missing";
 
 async function cardRow(secret: string) {
-  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date }>(
-    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at FROM app.cards WHERE web_secret_hash = $1",
+  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date; privacy_notice_version: number }>(
+    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at, privacy_notice_version FROM app.cards WHERE web_secret_hash = $1",
     [hashToken(secret)],
   );
   return rows[0];
@@ -80,7 +80,7 @@ describe("signup", () => {
     const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦");
     expect(response.statusCode).toBe(303);
     const card = await cardRow(secretOf(response));
-    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null });
+    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null, privacy_notice_version: 2 });
     expect(card?.privacy_accepted_at).toBeInstanceOf(Date);
     const { rows } = await context.admin.query<{ phone_lookup: Buffer; phone_ciphertext: Buffer; phone_key_id: string }>(
       "SELECT phone_lookup, phone_ciphertext, phone_key_id FROM app.customers WHERE id = $1",
@@ -98,8 +98,8 @@ describe("signup", () => {
     expect(page.body).toMatch(/<input id="name" name="name" type="text" autocomplete="name" required maxlength="60" value="" aria-describedby="name-hint">/);
     expect(page.body).toMatch(/<input id="country-code" name="countryCode" type="text" inputmode="tel" autocomplete="tel-country-code" dir="ltr" required value="\+961" aria-describedby="country-code-hint">/);
     expect(page.body).toContain("+961 is Lebanon.");
-    expect(page.body).toContain("The café sees your card and your name, not your number.");
-    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("يرى المقهى بطاقتك واسمك لا رقمك.");
+    expect(page.body).toContain(" can also see your number and recovery email");
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("ويمكن لمالك المقهى");
     const holderOf = async (response: LightMyRequestResponse) =>
       (await context.admin.query<{ holder_name: string | null }>("SELECT holder_name FROM app.cards WHERE web_secret_hash = $1", [hashToken(secretOf(response))])).rows[0]?.holder_name;
     const phoneOf = async (response: LightMyRequestResponse) => {

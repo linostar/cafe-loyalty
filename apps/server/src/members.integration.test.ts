@@ -1,0 +1,131 @@
+import { randomUUID } from "node:crypto";
+import { MEMBERS_PAGE_SIZE, type MembersPage } from "@cafe-loyalty/shared";
+import type { LightMyRequestResponse } from "fastify";
+import { describe, expect, it } from "vitest";
+import { setOperatorPassword } from "./operators.js";
+import { useApiHarness, withBearer, withCookie } from "./testing/api-harness.js";
+
+const context = useApiHarness();
+const { harness, signUp, pairDevice, issueCard } = context;
+
+function operatorToken(response: LightMyRequestResponse): string {
+  const match = /^__Host-cl_operator=([A-Za-z0-9_-]{43});/.exec(String(response.headers["set-cookie"]));
+  if (match?.[1] === undefined) {
+    throw new Error(`No operator cookie in the response (status ${String(response.statusCode)}).`);
+  }
+  return match[1];
+}
+
+/** A card of `cafeId` with a holder's name, a number and an email, made `minutesAgo` ago under privacy notice `notice`. */
+async function member(cafeId: string, fields: { name: string; phone: string; email: string; notice: 1 | 2; minutesAgo: number }): Promise<string> {
+  const { cardId } = await issueCard(cafeId, { phone: fields.phone });
+  await context.admin.query(
+    `UPDATE app.cards SET holder_name = $2, email = $3, email_lookup = decode(repeat('ab', 32), 'hex'), privacy_notice_version = $4,
+       created_at = now() - make_interval(mins => $5) WHERE id = $1`,
+    [cardId, fields.name, fields.email, fields.notice, fields.minutesAgo],
+  );
+  return cardId;
+}
+
+/** A café with an owner, a paired counter, a signed-in operator and three members: two on notice 2, one on notice 1. */
+async function membersApp() {
+  const h = await harness();
+  const owner = await signUp(h.app);
+  const device = await pairDevice(h.app, owner);
+  const email = `operator-${randomUUID()}@example.com`;
+  const { password } = await setOperatorPassword(context.testDb.migrator.db, email);
+  const operator = operatorToken(await h.app.inject({ method: "POST", url: "/api/admin/login", payload: { email, password } }));
+  const asOwner = (payload: Record<string, unknown>) => h.app.inject({ method: "POST", url: "/api/members", headers: withCookie(owner.session), payload });
+  const asOperator = (cafeId: string, payload: Record<string, unknown>) =>
+    h.app.inject({ method: "POST", url: `/api/admin/cafes/${cafeId}/members`, headers: { cookie: `__Host-cl_operator=${operator}` }, payload });
+  const rana = await member(owner.cafeId, { name: "Rana Haddad", phone: "+96170123456", email: "rana@example.com", notice: 2, minutesAgo: 1 });
+  const omar = await member(owner.cafeId, { name: "Omar Khoury", phone: "+96171222333", email: "omar_k@example.com", notice: 2, minutesAgo: 2 });
+  const older = await member(owner.cafeId, { name: "Layla Saad", phone: "+96176444555", email: "layla@example.com", notice: 1, minutesAgo: 3 });
+  return { ...h, owner, device, asOwner, asOperator, rana, omar, older };
+}
+
+const pageOf = (response: LightMyRequestResponse): MembersPage => {
+  expect(response.statusCode).toBe(200);
+  return response.json<MembersPage>();
+};
+
+describe("the Members page", () => {
+  it("lists the owner's members newest first, with the number and email only of holders who accepted notice 2", async () => {
+    const app = await membersApp();
+    const page = pageOf(await app.asOwner({ page: 1 }));
+    expect(page).toMatchObject({ total: 3, page: 1, pageSize: MEMBERS_PAGE_SIZE });
+    expect(page.items).toEqual([
+      { cardId: app.rana, name: "Rana Haddad", phone: "+96170123456", email: "rana@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
+      { cardId: app.omar, name: "Omar Khoury", phone: "+96171222333", email: "omar_k@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
+      { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, joinedAt: expect.any(String) as string },
+    ]);
+  });
+
+  it("pages through the members, MEMBERS_PAGE_SIZE at a time", async () => {
+    const app = await membersApp();
+    await context.admin.query(
+      `INSERT INTO app.cards (cafe_id, web_secret_hash, privacy_accepted_at, created_at)
+       SELECT $1, decode(md5(random()::text) || md5(random()::text), 'hex'), now(), now() - make_interval(hours => n) FROM generate_series(1, $2) AS n`,
+      [app.owner.cafeId, MEMBERS_PAGE_SIZE],
+    );
+    const first = pageOf(await app.asOwner({ page: 1 }));
+    const second = pageOf(await app.asOwner({ page: 2 }));
+    expect(first.total).toBe(MEMBERS_PAGE_SIZE + 3);
+    expect(first.items).toHaveLength(MEMBERS_PAGE_SIZE);
+    expect(second.items).toHaveLength(3);
+    expect(new Set([...first.items, ...second.items].map((item) => item.cardId)).size).toBe(MEMBERS_PAGE_SIZE + 3);
+    expect(pageOf(await app.asOwner({ page: 3 })).items).toEqual([]);
+  });
+
+  it("searches part of a name or email, and a full number, never the number or email of a notice 1 holder", async () => {
+    const app = await membersApp();
+    const found = async (query: string) => pageOf(await app.asOwner({ query, page: 1 })).items.map((item) => item.cardId);
+    expect(await found("  rana ")).toEqual([app.rana]);
+    expect(await found("KHOURY")).toEqual([app.omar]);
+    expect(await found("layla")).toEqual([app.older]);
+    expect(await found("omar_k@")).toEqual([app.omar]);
+    // Notice 1: its email and number are not searched, so a search cannot tell they are its holder's.
+    expect(await found("layla@example")).toEqual([]);
+    expect(await found("@example.com")).toEqual([app.rana, app.omar]);
+    expect(await found("+961 76 444 555")).toEqual([]);
+    expect(await found("70 123 456")).toEqual([app.rana]);
+    expect(await found("0096171222333")).toEqual([app.omar]);
+    // A partial number is no phone number: it is searched as text, and no name or email holds it.
+    expect(await found("123")).toEqual([]);
+    // %, _ and \ are themselves, never patterns.
+    expect(await found("%")).toEqual([]);
+    expect(await found("r_na")).toEqual([]);
+  });
+
+  it("shows the operator any café's members, answers NOT_FOUND for no café, and audits every view without its query", async () => {
+    const app = await membersApp();
+    expect(pageOf(await app.asOperator(app.owner.cafeId, { query: "rana", page: 1 })).items.map((item) => item.phone)).toEqual(["+96170123456"]);
+    const missing = await app.asOperator(randomUUID(), { page: 1 });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ code: "NOT_FOUND" });
+    pageOf(await app.asOwner({ query: "Omar Khoury", page: 1 }));
+    const { rows } = await context.admin.query<{ actor_type: string; changes: Record<string, unknown> }>(
+      "SELECT actor_type, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'members.viewed' ORDER BY id",
+      [app.owner.cafeId],
+    );
+    expect(rows).toEqual([
+      { actor_type: "operator", changes: { page: 1, searched: true } },
+      { actor_type: "owner", changes: { page: 1, searched: true } },
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/rana|omar|khoury/i);
+  });
+
+  it("refuses a counter device, keeps other cafés' members out, and refuses a bad page or query", async () => {
+    const app = await membersApp();
+    const device = await app.app.inject({ method: "POST", url: "/api/members", headers: withBearer(app.device.accessToken), payload: { page: 1 } });
+    expect(device.statusCode).toBe(403);
+    const other = await signUp(app.app);
+    await member(other.cafeId, { name: "Rana Other", phone: "+96170999888", email: "other@example.com", notice: 2, minutesAgo: 1 });
+    const theirs = await app.app.inject({ method: "POST", url: "/api/members", headers: withCookie(other.session), payload: { query: "rana", page: 1 } });
+    expect(pageOf(theirs).items.map((item) => item.name)).toEqual(["Rana Other"]);
+    expect(pageOf(await app.asOwner({ query: "Rana Other", page: 1 })).items).toEqual([]);
+    expect((await app.asOwner({ page: 0 })).statusCode).toBe(400);
+    expect((await app.asOwner({ page: 1.5 })).statusCode).toBe(400);
+    expect((await app.asOwner({ query: "x".repeat(255), page: 1 })).statusCode).toBe(400);
+  });
+});

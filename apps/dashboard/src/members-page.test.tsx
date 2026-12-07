@@ -1,0 +1,75 @@
+import { MEMBERS_PAGE_SIZE } from "@cafe-loyalty/shared";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MembersPage } from "./members-page.js";
+
+function respond(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+// Fake members for the test only.
+const shared = { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Test Member", phone: "+96170000001", email: "member@example.com", contactShared: true, stamps: 3, joinedAt: "2026-10-01T09:00:00.000Z" };
+const older = { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", name: "Older Member", phone: null, email: null, contactShared: false, stamps: 1, joinedAt: "2026-09-01T09:00:00.000Z" };
+
+/** The fetch mock's answers: page `page` of 60 members, the two above on each. */
+function stubMembers() {
+  const fetch = vi.fn((_path: string, init?: RequestInit) => {
+    const body = JSON.parse(init?.body as string) as { query?: string; page: number };
+    return Promise.resolve(respond({ items: body.query === "nobody" ? [] : [shared, older], total: body.query === "nobody" ? 0 : 60, page: body.page, pageSize: MEMBERS_PAGE_SIZE }));
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const sent = (fetch: ReturnType<typeof stubMembers>, call: number) => {
+  const [path, init] = fetch.mock.calls[call] ?? [];
+  return { path, method: init?.method, body: JSON.parse(init?.body as string) as unknown };
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("MembersPage", () => {
+  it("shows the number and email only of members who share them, and pages with Previous and Next", async () => {
+    const fetch = stubMembers();
+    render(<MembersPage endpoint="/api/members" />);
+    const row = (await screen.findByText("Test Member")).closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row ?? document.body).getByText("+96170000001")).toBeInTheDocument();
+    expect(within(row ?? document.body).getByText("member@example.com")).toBeInTheDocument();
+    const hidden = screen.getByText("Older Member").closest("tr") ?? document.body;
+    expect(within(hidden).getAllByText("Not shared")).toHaveLength(2);
+    expect(screen.getByText("60 members.")).toBeInTheDocument();
+    // POST, so nothing searched is in an address.
+    expect(sent(fetch, 0)).toEqual({ path: "/api/members", method: "POST", body: { query: "", page: 1 } });
+
+    const previous = screen.getByRole("button", { name: "Previous" });
+    expect(previous).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(previous);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("Page 2 of 3");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(sent(fetch, 1).body).toEqual({ query: "", page: 2 });
+  });
+
+  it("searches from the first page, says when nothing matches, and Show all clears the search and focuses the box", async () => {
+    const fetch = stubMembers();
+    render(<MembersPage endpoint="/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members" cafeName="Fake Café" />);
+    expect(await screen.findByRole("heading", { name: "Members of Fake Café" })).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Search members" });
+    fireEvent.change(box, { target: { value: "  nobody " } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("No members match this search.")).toBeInTheDocument();
+    expect(sent(fetch, 1)).toEqual({ path: "/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members", method: "POST", body: { query: "nobody", page: 1 } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    await screen.findByText("Test Member");
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    await waitFor(() => {
+      expect(sent(fetch, 2).body).toEqual({ query: "", page: 1 });
+    });
+  });
+});

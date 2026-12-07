@@ -262,6 +262,8 @@ export interface CardsTable {
   phone_disputed_at: ColumnType<Date | null, never, Date>;
   /** The holder's name, given at signup (parseHolderName); null on cards made before it was asked (migration 0032). */
   holder_name: ColumnType<string | null, string | null | undefined, never>;
+  /** The privacy notice accepted at signup (migration 0042): from 2, the Members page shows the number and email. */
+  privacy_notice_version: ColumnType<number, number | undefined, never>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }
@@ -640,6 +642,7 @@ export const TABLE_COLUMNS = {
     "email_change_seq",
     "email_undo_voided",
     "holder_name",
+    "privacy_notice_version",
   ],
   customer_recovery_tokens: ["id", "email_lookup", "token_hash", "expires_at", "created_at"],
   sync_events: [
