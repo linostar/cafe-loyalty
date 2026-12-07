@@ -27,6 +27,15 @@ async function member(cafeId: string, fields: { name: string; phone: string; ema
   return cardId;
 }
 
+// Customers are global and the database is shared by the file's tests: every member gets a number of its own.
+let lastNumber = 0;
+const newNumber = (prefix: "70" | "71" | "76"): string => {
+  lastNumber += 1;
+  return `+961${prefix}${String(lastNumber).padStart(6, "0")}`;
+};
+/** "+96170000123" as typed at a Lebanese counter: "70 000 123". */
+const spaced = (e164: string): string => `${e164.slice(4, 6)} ${e164.slice(6, 9)} ${e164.slice(9)}`;
+
 /** A café with an owner, a paired counter, a signed-in operator and three members: two on notice 2, one on notice 1. */
 async function membersApp() {
   const h = await harness();
@@ -38,10 +47,11 @@ async function membersApp() {
   const asOwner = (payload: Record<string, unknown>) => h.app.inject({ method: "POST", url: "/api/members", headers: withCookie(owner.session), payload });
   const asOperator = (cafeId: string, payload: Record<string, unknown>) =>
     h.app.inject({ method: "POST", url: `/api/admin/cafes/${cafeId}/members`, headers: { cookie: `__Host-cl_operator=${operator}` }, payload });
-  const rana = await member(owner.cafeId, { name: "Rana Haddad", phone: "+96170123456", email: "rana@example.com", notice: 2, minutesAgo: 1 });
-  const omar = await member(owner.cafeId, { name: "Omar Khoury", phone: "+96171222333", email: "omar_k@example.com", notice: 2, minutesAgo: 2 });
-  const older = await member(owner.cafeId, { name: "Layla Saad", phone: "+96176444555", email: "layla@example.com", notice: 1, minutesAgo: 3 });
-  return { ...h, owner, device, asOwner, asOperator, rana, omar, older };
+  const phones = { rana: newNumber("70"), omar: newNumber("71"), older: newNumber("76") };
+  const rana = await member(owner.cafeId, { name: "Rana Haddad", phone: phones.rana, email: "rana@example.com", notice: 2, minutesAgo: 1 });
+  const omar = await member(owner.cafeId, { name: "Omar Khoury", phone: phones.omar, email: "omar_k@example.com", notice: 2, minutesAgo: 2 });
+  const older = await member(owner.cafeId, { name: "Layla Saad", phone: phones.older, email: "layla@example.com", notice: 1, minutesAgo: 3 });
+  return { ...h, owner, device, asOwner, asOperator, rana, omar, older, phones };
 }
 
 const pageOf = (response: LightMyRequestResponse): MembersPage => {
@@ -55,8 +65,8 @@ describe("the Members page", () => {
     const page = pageOf(await app.asOwner({ page: 1 }));
     expect(page).toMatchObject({ total: 3, page: 1, pageSize: MEMBERS_PAGE_SIZE });
     expect(page.items).toEqual([
-      { cardId: app.rana, name: "Rana Haddad", phone: "+96170123456", email: "rana@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
-      { cardId: app.omar, name: "Omar Khoury", phone: "+96171222333", email: "omar_k@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
+      { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
+      { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
       { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, joinedAt: expect.any(String) as string },
     ]);
   });
@@ -87,11 +97,11 @@ describe("the Members page", () => {
     // Notice 1: its email and number are not searched, so a search cannot tell they are its holder's.
     expect(await found("layla@example")).toEqual([]);
     expect(await found("@example.com")).toEqual([app.rana, app.omar]);
-    expect(await found("+961 76 444 555")).toEqual([]);
-    expect(await found("70 123 456")).toEqual([app.rana]);
-    expect(await found("0096171222333")).toEqual([app.omar]);
+    expect(await found(`+961 ${spaced(app.phones.older)}`)).toEqual([]);
+    expect(await found(spaced(app.phones.rana))).toEqual([app.rana]);
+    expect(await found(`00${app.phones.omar.slice(1)}`)).toEqual([app.omar]);
     // A partial number is no phone number: it is searched as text, and no name or email holds it.
-    expect(await found("123")).toEqual([]);
+    expect(await found(app.phones.rana.slice(-5))).toEqual([]);
     // %, _ and \ are themselves, never patterns.
     expect(await found("%")).toEqual([]);
     expect(await found("r_na")).toEqual([]);
@@ -99,7 +109,7 @@ describe("the Members page", () => {
 
   it("shows the operator any café's members, answers NOT_FOUND for no café, and audits every view without its query", async () => {
     const app = await membersApp();
-    expect(pageOf(await app.asOperator(app.owner.cafeId, { query: "rana", page: 1 })).items.map((item) => item.phone)).toEqual(["+96170123456"]);
+    expect(pageOf(await app.asOperator(app.owner.cafeId, { query: "rana", page: 1 })).items.map((item) => item.phone)).toEqual([app.phones.rana]);
     const missing = await app.asOperator(randomUUID(), { page: 1 });
     expect(missing.statusCode).toBe(404);
     expect(missing.json()).toMatchObject({ code: "NOT_FOUND" });
@@ -120,7 +130,7 @@ describe("the Members page", () => {
     const device = await app.app.inject({ method: "POST", url: "/api/members", headers: withBearer(app.device.accessToken), payload: { page: 1 } });
     expect(device.statusCode).toBe(403);
     const other = await signUp(app.app);
-    await member(other.cafeId, { name: "Rana Other", phone: "+96170999888", email: "other@example.com", notice: 2, minutesAgo: 1 });
+    await member(other.cafeId, { name: "Rana Other", phone: newNumber("70"), email: "other@example.com", notice: 2, minutesAgo: 1 });
     const theirs = await app.app.inject({ method: "POST", url: "/api/members", headers: withCookie(other.session), payload: { query: "rana", page: 1 } });
     expect(pageOf(theirs).items.map((item) => item.name)).toEqual(["Rana Other"]);
     expect(pageOf(await app.asOwner({ query: "Rana Other", page: 1 })).items).toEqual([]);
