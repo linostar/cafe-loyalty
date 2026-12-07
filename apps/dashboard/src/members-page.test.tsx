@@ -1,6 +1,7 @@
 import { MEMBERS_PAGE_SIZE } from "@cafe-loyalty/shared";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LangProvider } from "./i18n.js";
 import { MembersPage } from "./members-page.js";
 
 function respond(body: unknown): Response {
@@ -46,6 +47,19 @@ afterEach(() => {
 });
 
 describe("MembersPage", () => {
+  it("labels every cell with its column, in the page's language, for the card layout below the wide one", async () => {
+    stubMembers();
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["ar"]);
+    render(
+      <LangProvider>
+        <MembersPage endpoint="/api/members" />
+      </LangProvider>,
+    );
+    const row = (await screen.findByText("Test Member")).closest("tr");
+    expect([...(row?.children ?? [])].map((cell) => cell.getAttribute("data-label"))).toEqual(["الاسم", "رقم الجوال", "البريد الإلكتروني", "الأختام", "تاريخ الانضمام"]);
+    expect(screen.getByRole("table")).toHaveClass("members-table");
+  });
+
   it("shows the number and email only of members who share them, and pages with Previous and Next", async () => {
     const fetch = stubMembers();
     render(<MembersPage endpoint="/api/members" />);
