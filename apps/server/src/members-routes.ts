@@ -71,6 +71,7 @@ export async function loadMembers(
       joinedAt: row.created_at.toISOString(),
     })),
     total: Number(total),
+    query: text,
     page: request.page,
     pageSize: MEMBERS_PAGE_SIZE,
   };

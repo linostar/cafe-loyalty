@@ -1,6 +1,6 @@
 import { stampsText } from "@cafe-loyalty/db";
 import { DEFAULT_COUNTRY_CODE, MAX_HOLDER_NAME, PICTURE_STAMP_SHAPE, isSilhouetteShape, stampGrid, type CardColors, type StampShape } from "@cafe-loyalty/shared";
-import { SafeHtml, cardStyle, count, html, page, t, type Lang } from "./customer-html.js";
+import { PRIVACY_NOTICE_VERSION, SafeHtml, cardStyle, count, html, page, t, type Lang } from "./customer-html.js";
 import { emptyPictureSlotSvg, stampSlotSvg } from "./stamp-picture.js";
 
 /**
@@ -55,6 +55,7 @@ ${program === undefined ? null : html`<p>${t(lang, "programSummary", { stamps: c
 <form method="post" action="${view.path}" novalidate class="card join-form">
 <input type="hidden" name="lang" value="${lang}">
 <input type="hidden" name="form" value="${view.formToken}">
+<input type="hidden" name="notice" value="${String(PRIVACY_NOTICE_VERSION)}">
 <label for="name">${t(lang, "nameLabel")}</label>
 <input id="name" name="name" type="text" autocomplete="name" required maxlength="${String(MAX_HOLDER_NAME)}" value="${values.name ?? ""}"${hintAndError("name", errors.name)}${errors.name === undefined ? "" : html` aria-invalid="true"`}>
 <p id="name-hint" class="hint">${t(lang, "nameHint")}</p>

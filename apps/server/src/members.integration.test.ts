@@ -63,7 +63,9 @@ describe("the Members page", () => {
   it("lists the owner's members newest first, with the number and email only of holders who accepted notice 2", async () => {
     const app = await membersApp();
     const page = pageOf(await app.asOwner({ page: 1 }));
-    expect(page).toMatchObject({ total: 3, page: 1, pageSize: MEMBERS_PAGE_SIZE });
+    expect(page).toMatchObject({ total: 3, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE });
+    // The search it answers, as trimmed, so the page knows which request a result is for.
+    expect(pageOf(await app.asOwner({ query: "  rana ", page: 1 })).query).toBe("rana");
     expect(page.items).toEqual([
       { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
       { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },

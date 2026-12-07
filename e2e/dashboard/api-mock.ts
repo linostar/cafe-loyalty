@@ -41,6 +41,7 @@ export const MEMBERS = {
     { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f04", name: null, phone: null, email: null, contactShared: false, stamps: 4, joinedAt: "2026-09-01T09:00:00.000Z" },
   ],
   total: 60,
+  query: "",
   page: 1,
   pageSize: 25,
 };

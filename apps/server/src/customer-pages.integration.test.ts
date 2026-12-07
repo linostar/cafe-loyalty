@@ -77,7 +77,7 @@ describe("signup page", () => {
 describe("signup", () => {
   it("creates a card linked to the number, which is stored only as a hash and ciphertext (AC 4, 6)", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
-    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦");
+    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦", { notice: "2" });
     expect(response.statusCode).toBe(303);
     const card = await cardRow(secretOf(response));
     expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null, privacy_notice_version: 2 });
@@ -90,6 +90,19 @@ describe("signup", () => {
     expect(rows[0]?.phone_ciphertext.toString("latin1")).not.toContain("70123456");
     expect(decryptPhone(TEST_SECRETS, rows[0]?.phone_key_id ?? "", rows[0]?.phone_ciphertext ?? Buffer.alloc(0))).toBe("+96170123456");
     expect(await auditActions(owner.cafeId)).toContain("card.created");
+  });
+
+  it("records the privacy notice the form showed: a form from before the notice field, or with no known version, counts as notice 1", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=en` })).body).toContain('<input type="hidden" name="notice" value="2">');
+    const recorded = async (extra: Record<string, string>) => (await cardRow(secretOf(await join(app, code, uniquePhone(), extra))))?.privacy_notice_version;
+    expect(await recorded({ notice: "2" })).toBe(2);
+    // A page opened before the deploy has no field: its holder accepted notice 1, which keeps the number from the café.
+    expect(await recorded({})).toBe(1);
+    expect(await recorded({ notice: "1" })).toBe(1);
+    for (const notice of ["3", "0", "", "2x", "02.0", "999"]) {
+      expect({ notice, recorded: await recorded({ notice }) }).toEqual({ notice, recorded: 1 });
+    }
   });
 
   it("asks for the holder's name and the number's country code, stores the name on the card, and never logs or audits it", async () => {

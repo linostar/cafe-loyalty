@@ -70,10 +70,13 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
   if (state.status !== "loaded") {
     content = <PageStatus state={state} onRetry={retry} />;
   } else {
-    const { items, total, page, pageSize } = state.data;
+    const { items, total, query, page, pageSize } = state.data;
     const pages = Math.max(1, Math.ceil(total / pageSize));
+    // What is shown answers what was last asked. Until a new search or page answers, the shown one is the previous
+    // request's: paging from it would mix the two (the new search with the old search's page), so it waits.
+    const answered = query === request.query && page === request.page;
     const go = (to: number) => {
-      if (to >= 1 && to <= pages && to !== page) {
+      if (answered && to >= 1 && to <= pages && to !== page) {
         setRequest((current) => ({ ...current, page: to }));
       }
     };
@@ -81,7 +84,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
       <>
         <p aria-live="polite">{plural(lang, FOUND, total)}</p>
         {items.length === 0 ? (
-          <p className="empty">{request.query === "" ? t("No members yet. Customers who sign up with your café's QR code appear here.") : t("No members match this search.")}</p>
+          <p className="empty">{query === "" ? t("No members yet. Customers who sign up with your café's QR code appear here.") : t("No members match this search.")}</p>
         ) : (
           <div className="table-scroll">
             <table>
@@ -108,7 +111,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
             {/* aria-disabled, not removed: the keyboard stays on the button at the first and last page. */}
             <button
               type="button"
-              aria-disabled={page === 1 || undefined}
+              aria-disabled={!answered || page === 1 || undefined}
               onClick={() => {
                 go(page - 1);
               }}
@@ -118,7 +121,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
             <span>{t("Page {page} of {pages}", { page: String(page), pages: String(pages) })}</span>
             <button
               type="button"
-              aria-disabled={page === pages || undefined}
+              aria-disabled={!answered || page === pages || undefined}
               onClick={() => {
                 go(page + 1);
               }}

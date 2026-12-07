@@ -110,6 +110,16 @@ export const PRIVACY_NOTICE_VERSION = 2;
 /** The first notice that lets the owner and the operator see a card's number and email (the Members page). */
 export const CONTACT_SHARED_FROM_VERSION = 2;
 
+/**
+ * The notice a signup form showed, from its hidden `notice` field: what its holder accepted, so a page opened before a
+ * new notice and sent after it records the older one. A form without the field (from before it) or with anything other
+ * than a known version counts as version 1, which shares the least.
+ */
+export function shownNoticeVersion(value: string | undefined): number {
+  const version = value === undefined || !/^\d{1,3}$/.test(value) ? 1 : Number(value);
+  return version >= 1 && version <= PRIVACY_NOTICE_VERSION ? version : 1;
+}
+
 /** Strings for the customer pages. `{name}` style placeholders are filled by `t`. */
 const MESSAGES = {
   en: {

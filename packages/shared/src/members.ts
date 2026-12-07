@@ -28,8 +28,11 @@ export const memberSchema = z.object({
   joinedAt: z.iso.datetime({ offset: false }),
 });
 
-/** A page of members, newest first, with how many match in all. */
-export const membersPageSchema = z.object({ items: z.array(memberSchema), total: z.int().min(0), page: z.int().min(1), pageSize: z.int().min(1) });
+/**
+ * A page of members, newest first, with how many match in all, and the search it answers (as trimmed, "" for none): the
+ * page pages on only while what it shows answers what it last asked.
+ */
+export const membersPageSchema = z.object({ items: z.array(memberSchema), total: z.int().min(0), query: z.string(), page: z.int().min(1), pageSize: z.int().min(1) });
 
 export type MembersRequest = z.output<typeof membersRequestSchema>;
 export type Member = z.output<typeof memberSchema>;

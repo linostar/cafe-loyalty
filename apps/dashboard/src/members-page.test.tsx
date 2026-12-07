@@ -11,14 +11,29 @@ function respond(body: unknown): Response {
 const shared = { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Test Member", phone: "+96170000001", email: "member@example.com", contactShared: true, stamps: 3, joinedAt: "2026-10-01T09:00:00.000Z" };
 const older = { cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", name: "Older Member", phone: null, email: null, contactShared: false, stamps: 1, joinedAt: "2026-09-01T09:00:00.000Z" };
 
-/** The fetch mock's answers: page `page` of 60 members, the two above on each. */
+/**
+ * The fetch mock's answers: page `page` of 60 members, the two above on each, echoing the search. A search for "slow"
+ * waits until `release` is called, so a test can act while it loads.
+ */
 function stubMembers() {
-  const fetch = vi.fn((_path: string, init?: RequestInit) => {
+  let release: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
     const body = JSON.parse(init?.body as string) as { query?: string; page: number };
-    return Promise.resolve(respond({ items: body.query === "nobody" ? [] : [shared, older], total: body.query === "nobody" ? 0 : 60, page: body.page, pageSize: MEMBERS_PAGE_SIZE }));
+    const query = body.query ?? "";
+    if (query === "slow") {
+      await slow;
+    }
+    return respond({ items: query === "nobody" ? [] : [shared, older], total: query === "nobody" ? 0 : 60, query, page: body.page, pageSize: MEMBERS_PAGE_SIZE });
   });
   vi.stubGlobal("fetch", fetch);
-  return fetch;
+  return Object.assign(fetch, {
+    release: () => {
+      release();
+    },
+  });
 }
 
 const sent = (fetch: ReturnType<typeof stubMembers>, call: number) => {
@@ -71,5 +86,30 @@ describe("MembersPage", () => {
     await waitFor(() => {
       expect(sent(fetch, 2).body).toEqual({ query: "", page: 1 });
     });
+  });
+
+  it("pages nowhere while a new search loads, so the new search never takes the previous one's page", async () => {
+    const fetch = stubMembers();
+    render(<MembersPage endpoint="/api/members" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    await screen.findByText("Page 2 of 3");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "slow" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+    // Page 2 of the last search is still shown, but it no longer answers what was asked.
+    const next = screen.getByRole("button", { name: "Next" });
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(next);
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(sent(fetch, 2).body).toEqual({ query: "slow", page: 1 });
+
+    fetch.release();
+    await screen.findByText("Page 1 of 3");
+    expect(screen.getByRole("button", { name: "Next" })).not.toHaveAttribute("aria-disabled");
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
