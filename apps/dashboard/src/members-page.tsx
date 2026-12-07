@@ -65,16 +65,24 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
   const form = useRef<HTMLFormElement>(null);
   const [request, setRequest] = useState<{ query: string; page: number }>({ query: "", page: 1 });
   const [state, , retry] = useApiData(endpoint, membersPageSchema, 0, request);
+  // A page past the last one (members deleted while paging) answers with no members and a single page: rather than say
+  // "No members yet" with no way to page back, the page asks for the last page there is.
+  // What is shown answers what was last asked. Until a new search or page answers, the shown one is the previous
+  // request's: paging from it would mix the two (the new search with the old search's page), so it waits.
+  const answered = state.status === "loaded" && state.data.query === request.query && state.data.page === request.page;
+  const lastPage = state.status === "loaded" ? Math.max(1, Math.ceil(state.data.total / state.data.pageSize)) : 1;
+  if (answered && state.data.page > lastPage) {
+    // During render, as React adjusts state from what was rendered: the request changes, so this runs once.
+    setRequest({ ...request, page: lastPage });
+  }
 
   let content: ReactNode;
-  if (state.status !== "loaded") {
-    content = <PageStatus state={state} onRetry={retry} />;
+  // An empty list that answers an earlier request (the page past the end, until the last page answers) says nothing yet.
+  if (state.status !== "loaded" || (!answered && state.data.items.length === 0) || (answered && state.data.page > lastPage)) {
+    content = <PageStatus state={state.status === "loaded" ? { status: "loading" } : state} onRetry={retry} />;
   } else {
     const { items, total, query, page, pageSize } = state.data;
     const pages = Math.max(1, Math.ceil(total / pageSize));
-    // What is shown answers what was last asked. Until a new search or page answers, the shown one is the previous
-    // request's: paging from it would mix the two (the new search with the old search's page), so it waits.
-    const answered = query === request.query && page === request.page;
     const go = (to: number) => {
       if (answered && to >= 1 && to <= pages && to !== page) {
         setRequest((current) => ({ ...current, page: to }));

@@ -105,6 +105,22 @@ describe("signup", () => {
     }
   });
 
+  it("clears the privacy tick on a form sent back with an error when it was given under an older notice", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    const ticked = /<input type="checkbox" name="privacy" value="yes"[^>]* checked>/;
+    const returned = async (extra: Record<string, string>) => {
+      const response = await join(app, code, uniquePhone(), { email: "not an email", ...extra });
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toContain('<input type="hidden" name="notice" value="2">');
+      return response.body;
+    };
+    // Ticked under the current notice: kept, so only the email needs fixing.
+    expect(await returned({ notice: "2" })).toMatch(ticked);
+    // Ticked under notice 1 (or a form from before the field): the page now shows notice 2, which must be accepted anew.
+    expect(await returned({ notice: "1" })).not.toMatch(ticked);
+    expect(await returned({})).not.toMatch(ticked);
+  });
+
   it("asks for the holder's name and the number's country code, stores the name on the card, and never logs or audits it", async () => {
     const { app, code, owner, logs } = await cafeWithJoinCode();
     const page = await app.inject({ method: "GET", url: `/join/${code}?lang=en` });

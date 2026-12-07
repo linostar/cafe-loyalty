@@ -112,4 +112,26 @@ describe("MembersPage", () => {
     expect(screen.getByRole("button", { name: "Next" })).not.toHaveAttribute("aria-disabled");
     expect(fetch).toHaveBeenCalledTimes(3);
   });
+
+  it("goes to the last page when the one asked for is past the end, as members were deleted meanwhile", async () => {
+    // 26 members when page 1 loads; one is deleted before page 2 answers, which leaves page 2 empty.
+    const fetch = vi.fn((_path: string, init?: RequestInit) => {
+      const { page } = JSON.parse(init?.body as string) as { page: number };
+      const total = fetch.mock.calls.length === 1 ? MEMBERS_PAGE_SIZE + 1 : MEMBERS_PAGE_SIZE;
+      return Promise.resolve(respond({ items: page === 1 ? [shared, older] : [], total, query: "", page, pageSize: MEMBERS_PAGE_SIZE }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+    expect(await screen.findByText("Test Member")).toBeInTheDocument();
+    expect(screen.queryByText(/No members yet/)).toBeNull();
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string) as unknown)).toEqual([
+      { query: "", page: 1 },
+      { query: "", page: 2 },
+      { query: "", page: 1 },
+    ]);
+  });
 });

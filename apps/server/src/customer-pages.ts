@@ -10,7 +10,7 @@ import { APPLE_PASS_LAYOUT_VERSION, applePassToken, buildApplePass, type ApplePa
 import type { BackgroundTasks } from "./background.js";
 import { hashToken, newToken } from "./credentials.js";
 import { emailLookup, encryptPhone, phoneLookup, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
-import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, cardStyle, count, customerCsp, pickLang, shownNoticeVersion, t, type Lang, type MessageKey } from "./customer-html.js";
+import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, PRIVACY_NOTICE_VERSION, cardStyle, count, customerCsp, pickLang, shownNoticeVersion, t, type Lang, type MessageKey } from "./customer-html.js";
 import { cardSettingsView, cardView, deletedView, errorView, feedbackView, joinView, recoverView, restoreView, restoredView, undoEmailView, type FeedbackView, type JoinView, type NextStep, type SettingsSection } from "./customer-views.js";
 import { audit, now, secondsFromNow } from "./db-helpers.js";
 import { GOOGLE_LOGO_PNG, GOOGLE_WALLET_BADGES, googleSaveUrl } from "./google-pass.js";
@@ -425,7 +425,10 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       ...(form.privacy === "yes" ? {} : { privacy: t(lang, "privacyRequired") }),
     };
     if (holderName === null || phone === null || form.privacy !== "yes" || (parsedEmail !== null && !parsedEmail.success)) {
-      return sendPage(reply, 400, joinPage(lang, `/join/${code}`, cafe.name, await programOf(cafe.id), form, errors));
+      // The form comes back with the current notice (and its version in the notice field). A tick given under an older
+      // notice is not consent to this one: it is cleared, so the holder accepts what they now read before sending again.
+      const kept = shownNoticeVersion(form.notice) === PRIVACY_NOTICE_VERSION ? form : { ...form, privacy: undefined };
+      return sendPage(reply, 400, joinPage(lang, `/join/${code}`, cafe.name, await programOf(cafe.id), kept, errors));
     }
     // Keyed by the café found, not the code sent, so random codes cannot fill the limiter and crowd a café out.
     enforce(limits.signupPerCafe, cafe.id);
