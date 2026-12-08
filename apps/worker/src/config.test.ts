@@ -49,7 +49,7 @@ describe("loadWorkerConfig", () => {
   });
 
   it("reads PUBLIC_URL as the server does: an origin with no path, and https in production", () => {
-    expect(() => loadWorkerConfig({ ...valid, PUBLIC_URL: "https://card.example.com/cards?x=1" })).toThrow(/PUBLIC_URL: Use the customer pages' address without a path/);
+    expect(() => loadWorkerConfig({ ...valid, PUBLIC_URL: "https://card.example.com/cards?x=1" })).toThrow(/PUBLIC_URL: Use the customer pages's address without a path/);
     expect(() => loadWorkerConfig({ ...valid, PUBLIC_URL: "http://card.example.com" })).not.toThrow();
     expect(() => loadWorkerConfig({ ...valid, NODE_ENV: "production", PUBLIC_URL: "http://card.example.com" })).toThrow(/PUBLIC_URL: Use an https address in production/);
     expect(() => loadWorkerConfig({ ...valid, NODE_ENV: "production", PUBLIC_URL: "https://card.example.com" })).not.toThrow();
