@@ -31,14 +31,33 @@ const FRAMEWORK_ERRORS: Readonly<Partial<Record<number, { code: ErrorCode; messa
   429: { code: "RATE_LIMITED", message: apiText("Too many requests. Wait a minute and try again.") },
 };
 
+/** Refusals worth a log line of their own: who was refused what (not signed in, not allowed, over a limit). */
+const REFUSED_STATUSES = new Set([401, 403, 429]);
+
 /**
  * Sends every error as the shared envelope (AC 28). Client errors are not logged with their message, which can
  * quote the request body (a JSON parse error does); server errors are logged in full, redacted, and sent as INTERNAL.
+ * A refused request (401, 403, 429) is logged with its error code, the route's pattern (never the raw address, which
+ * can carry a secret) and the caller's ids when a session or device token named one.
  */
 export function handleError(error: FastifyError | ApiError, request: FastifyRequest, reply: FastifyReply): FastifyReply {
   if (error instanceof ApiError) {
     if (error.status >= 500) {
       request.log.error({ err: error }, "request failed");
+    } else if (REFUSED_STATUSES.has(error.status)) {
+      // The request decorators exist only inside the API plugin (access.ts), hence the optional reads.
+      const { owner, operator, device } = request as Partial<Pick<FastifyRequest, "owner" | "operator" | "device">>;
+      request.log.info(
+        {
+          code: error.code,
+          method: request.method,
+          route: request.routeOptions.url,
+          ...(owner ? { cafeId: owner.cafeId, ownerId: owner.ownerId } : {}),
+          ...(operator ? { operatorId: operator.operatorId } : {}),
+          ...(device ? { cafeId: device.cafeId, deviceId: device.deviceId } : {}),
+        },
+        "request refused",
+      );
     }
     return reply.code(error.status).send(error.toEnvelope());
   }

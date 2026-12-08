@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { singleLine } from "./holder-name.js";
 import { apiMessage, apiText } from "./api-messages.js";
 import { DEFAULT_CARD_COLORS, DEFAULT_STAMP_SHAPE, cardColorsSchema, stampShapeSchema } from "./card-colors.js";
 import { MAX_CENTS } from "./money.js";
@@ -48,11 +49,16 @@ export const paymentVoidSchema = z.object({
     .max(200, apiMessage("Use at most {max} characters.", { max: 200 })),
 });
 
+/** On one line (singleLine), as the owner's own change of it is (cafe-setup.ts). */
 const cafeNameSchema = z
   .string(apiText("Enter the café's name."))
-  .trim()
-  .min(1, apiText("Enter the café's name."))
-  .max(120, apiMessage("Use at most {max} characters.", { max: 120 }));
+  .transform(singleLine)
+  .pipe(
+    z
+      .string()
+      .min(1, apiText("Enter the café's name."))
+      .max(120, apiMessage("Use at most {max} characters.", { max: 120 })),
+  );
 
 /** The operator's changes to a café, each saved on its own: its plan, its name, its card colours, its stamp shape. */
 export const adminCafeUpdateSchema = z

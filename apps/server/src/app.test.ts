@@ -87,11 +87,11 @@ describe("logging", () => {
 describe("error envelope", () => {
   function appWithRoutes(): FastifyInstance {
     const built = buildApp({ logLevel: "silent" });
-    built.post("/echo", (request) => ({ received: request.body }));
-    built.get("/conflict", () => {
+    built.post("/echo", { config: { protectedBy: "public" } }, (request) => ({ received: request.body }));
+    built.get("/conflict", { config: { protectedBy: "public" } }, () => {
       throw new ApiError("CONFLICT", "This email already has an account. Sign in instead, or use another email.");
     });
-    built.get("/crash", () => {
+    built.get("/crash", { config: { protectedBy: "public" } }, () => {
       throw new Error("database password=hunter2 rejected");
     });
     app = built;
@@ -140,9 +140,36 @@ describe("error envelope", () => {
     expect(response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE", retryable: false });
   });
 
+  it("logs a refused request with its code and route pattern, never its message or address", async () => {
+    const { lines } = capturingApp();
+    app?.get("/c/:secret", { config: { protectedBy: "public" } }, () => {
+      throw new ApiError("FORBIDDEN", "Only the café owner can do this, from the dashboard.");
+    });
+    app?.get("/gone", { config: { protectedBy: "public" } }, () => {
+      throw new ApiError("NOT_FOUND", "No such page or API route. Check the address.");
+    });
+    await app?.inject({ method: "GET", url: "/c/AbCdEfGhIjKlMnOpQrStUv?x=1" });
+    await app?.inject({ method: "GET", url: "/gone" });
+    const refused = lines.filter((entry) => entry.includes('"request refused"')).map((entry) => JSON.parse(entry) as Record<string, unknown>);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ code: "FORBIDDEN", method: "GET", route: "/c/:secret" });
+    expect(lines.join("")).not.toContain("AbCdEfGhIjKlMnOpQrStUv");
+    expect(lines.join("")).not.toContain("Only the café owner");
+  });
+
+  it("refuses to register a route that does not say what guards it", () => {
+    capturingApp();
+    expect(() => app?.get("/unguarded", () => ({}))).toThrow(/must declare config\.protectedBy/);
+  });
+
+  it("gives a client two minutes to send a request, so a slow body cannot hold a connection for good", () => {
+    capturingApp();
+    expect(app?.server.requestTimeout).toBe(120_000);
+  });
+
   it("does not log a rejected body", async () => {
     const { lines } = capturingApp();
-    app?.post("/echo", () => ({}));
+    app?.post("/echo", { config: { protectedBy: "public" } }, () => ({}));
     await app?.inject({ method: "POST", url: "/echo", headers: { "content-type": "application/json" }, payload: '{"password": "hunter2"' });
     expect(lines.join("")).not.toContain("hunter2");
   });

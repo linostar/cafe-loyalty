@@ -49,3 +49,13 @@ export const loadMigrateEnv = (source: Source): MigrateEnv => loadEnv(migrateEnv
 /** Empty strings count as unset, since CI passes an empty value on non-pull-request runs. */
 export const loadCheckEnv = (source: Source): CheckEnv =>
   loadEnv(checkEnvSchema, { MIGRATIONS_BASE_REF: source.MIGRATIONS_BASE_REF === "" ? undefined : source.MIGRATIONS_BASE_REF });
+
+/**
+ * A web app's origin, as the server and the worker both read it. Links are built as paths on it (`/signup`, `/pair`,
+ * a card's address), so it must have no path of its own.
+ */
+export const originSchema = (app: string, example: string) =>
+  z.url({ protocol: /^https?$/ }).refine((value) => {
+    const url = new URL(value);
+    return url.pathname === "/" && url.search === "" && url.hash === "";
+  }, `Use the ${app}'s address without a path, such as ${example}.`);

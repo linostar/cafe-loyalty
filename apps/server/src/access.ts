@@ -28,6 +28,14 @@ const TOUCH_SECONDS = MINUTE;
  */
 export type RouteAccess = "owner" | "device" | "operator" | "public";
 
+/**
+ * How a route outside /api protects itself, in its handler: the card's secret in the path, a single-use or signed
+ * token from a link, an Apple pass's token (or the device id PassKit sends without one), the Origin check of a form
+ * another site posts, or nothing (`public`: a page, picture or status anyone may read). Every such route declares one
+ * (requireDeclaredProtection), so none is added without saying what guards it.
+ */
+export type RouteProtection = "card-secret" | "link-token" | "pass-token" | "origin" | "public";
+
 export interface OwnerContext {
   sessionId: string;
   ownerId: string;
@@ -49,6 +57,7 @@ export interface DeviceContext {
 declare module "fastify" {
   interface FastifyContextConfig {
     access?: RouteAccess;
+    protectedBy?: RouteProtection;
     /**
      * On a device route: a revoked device's unexpired token is still accepted, so the device can hand over its queue,
      * which is then held for the owner's review (AC 21). Every other device route answers it DEVICE_REVOKED.
@@ -166,6 +175,19 @@ export function deviceOf(request: FastifyRequest): DeviceContext {
     throw renewToken();
   }
   return request.device;
+}
+
+/**
+ * For the routes outside /api, which have no access control of their own: refuses at startup to register, in this
+ * plugin and those inside it, a route that declares neither `config.protectedBy` nor (under /api) `config.access`.
+ * It checks that the route says what guards it; the guard itself is the handler's.
+ */
+export function requireDeclaredProtection(app: FastifyInstance): void {
+  app.addHook("onRoute", (route) => {
+    if (route.config?.access === undefined && route.config?.protectedBy === undefined) {
+      throw new Error(`Route ${String(route.method)} ${route.url} must declare config.protectedBy (how its handler guards it), or config.access under /api.`);
+    }
+  });
 }
 
 /**

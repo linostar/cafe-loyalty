@@ -6,14 +6,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The release image (Dockerfile), and the pins of images nothing here builds: Caddy on the VPS (deploy/caddy.Dockerfile,
+  # read by provision.sh) and the release workflow's Trivy (deploy/ci/trivy.Dockerfile).
   - package-ecosystem: docker
-    directory: /
+    directories: ["/", "/deploy", "/deploy/ci"]
     schedule:
       interval: weekly
+  # PostgreSQL in production (deploy/compose.yaml) and in development (compose.dev.yaml), in one pull request: both and
+  # CI's service image (.github/workflows/ci.yml, bumped by hand in that pull request) must be the same digest, which
+  # packages/db/src/postgres-image.test.ts checks.
   - package-ecosystem: docker-compose
-    directory: /deploy
+    directories: ["/", "/deploy"]
     schedule:
       interval: weekly
+    groups:
+      postgres:
+        patterns: ["postgres"]
   - package-ecosystem: npm
     directory: /
     schedule:

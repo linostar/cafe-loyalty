@@ -1,15 +1,8 @@
-import { base64PemSchema, googleIssuerIdSchema, googleServiceAccountSchema, keyFitsCertificate, keyringSchema } from "@cafe-loyalty/db";
+import { base64PemSchema, googleIssuerIdSchema, googleServiceAccountSchema, keyFitsCertificate, keyringSchema, originSchema } from "@cafe-loyalty/db";
 import { loadEnv, ownerEmailSchema } from "@cafe-loyalty/shared";
 import { z } from "zod";
 
 const flag = z.enum(["true", "false"]).transform((value) => value === "true");
-
-/** A web app's origin. Links are built as paths on it (`/signup`, `/pair`), so it must have no path of its own. */
-const originSchema = (app: string, example: string) =>
-  z.url({ protocol: /^https?$/ }).refine((value) => {
-    const url = new URL(value);
-    return url.pathname === "/" && url.search === "" && url.hash === "";
-  }, `Use the ${app}'s address without a path, such as ${example}.`);
 
 export const dashboardUrlSchema = originSchema("dashboard", "https://dashboard.example.com");
 export const publicUrlSchema = originSchema("customer pages", "https://card.example.com");

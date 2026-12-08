@@ -122,7 +122,7 @@ export const pilotRequests: FastifyPluginCallback<PilotRequestOptions> = (app, o
     log.info("pilot request email sent");
   }
 
-  app.post("/pilot-request", (request: FastifyRequest, reply) => {
+  app.post("/pilot-request", { config: { protectedBy: "origin" } }, (request: FastifyRequest, reply) => {
     const form: Record<string, string> =
       typeof request.body === "object" && request.body !== null
         ? Object.fromEntries(Object.entries(request.body).filter((entry): entry is [string, string] => typeof entry[1] === "string"))

@@ -19,7 +19,7 @@ readonly RECOVERY_TOKEN=ReCoVeRyToKeNrEcOvErYtOkEnReCoVeRyToKeNrEc
 readonly NAME=cafe-loyalty-caddy-test-$$
 # The release the fake counter build belongs to (smoke.sh checks it).
 readonly COMMIT=0123456789abcdef0123456789abcdef01234567
-CADDY_IMAGE=$(sed -n 's/^readonly CADDY_IMAGE=//p' "$DEPLOY_DIR/provision.sh")
+CADDY_IMAGE=$(sed -n 's/^FROM //p' "$DEPLOY_DIR/caddy.Dockerfile")
 readonly CADDY_IMAGE
 
 work=$(mktemp -d)

@@ -42,6 +42,22 @@ describe("GET /health/ready (AC 44)", () => {
     });
   });
 
+  it("shares one check between callers, so requests from outside cannot load the database", async () => {
+    let lookups = 0;
+    const counting = {
+      getQueue: () => {
+        lookups += 1;
+        return Promise.resolve(null);
+      },
+    } as unknown as PgBoss;
+    app = buildApp({ logLevel: "silent" });
+    registerReadiness(app, { db: testDb.app.db, jobs: counting });
+    const built = app;
+    const replies = await Promise.all(Array.from({ length: 20 }, () => built.inject({ method: "GET", url: "/health/ready" })));
+    expect(replies.map((reply) => reply.statusCode)).toEqual(Array<number>(20).fill(200));
+    expect(lookups).toBe(1);
+  });
+
   it("is ready with the job queue off when the server runs without it", async () => {
     expect((await ready({ db: testDb.app.db, jobs: undefined })).body).toEqual({ status: "ready", database: "ok", jobQueue: "off" });
   });

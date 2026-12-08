@@ -124,6 +124,15 @@ export interface OperatorSessionsTable {
   last_seen_at: ColumnType<Date, never, Date>;
   expires_at: ColumnType<Date, Date, never>;
 }
+/** An operator account event (migration 0043); append-only. */
+export interface OperatorEventsTable {
+  id: ColumnType<string, never, never>;
+  operator_id: ColumnType<string, string, never>;
+  action: ColumnType<OperatorEventAction, OperatorEventAction, never>;
+  client: ColumnType<string, string, never>;
+  occurred_at: CreatedAt;
+}
+export type OperatorEventAction = "operator.signed_in" | "operator.sign_in_failed" | "operator.signed_out" | "operator.password_changed";
 /** A payment an operator recorded for a café (AC 39); never changed. */
 export interface CafePaymentsTable {
   id: ColumnType<string, string | undefined, never>;
@@ -566,6 +575,7 @@ export interface Database {
   cafe_pictures: CafePicturesTable;
   operators: OperatorsTable;
   operator_sessions: OperatorSessionsTable;
+  operator_events: OperatorEventsTable;
   cafe_payments: CafePaymentsTable;
   cafe_payment_voids: CafePaymentVoidsTable;
 }
@@ -761,13 +771,14 @@ export const TABLE_COLUMNS = {
   cafe_pictures: ["cafe_id", "square", "stamp_mask", "stamp_mask_hash", "stamp_mask_version", "created_at", "updated_at"],
   operators: ["id", "email", "password_hash", "password_changed_at", "created_at"],
   operator_sessions: ["id", "operator_id", "token_hash", "created_at", "last_seen_at", "expires_at"],
+  operator_events: ["id", "operator_id", "action", "client", "occurred_at"],
   cafe_payments: ["id", "cafe_id", "amount_cents", "paid_on", "method", "reference", "operator_id", "created_at"],
   cafe_payment_voids: ["payment_id", "cafe_id", "reason", "operator_id", "created_at"],
 } as const satisfies ColumnLists;
 
 /**
  * The column holding each table's café: `id` for cafes itself, `cafe_id` for café tables, null for the global tables
- * (customers, reached only through cards, customer recovery tokens, and operators and their sessions), which have
+ * (customers, reached only through cards, customer recovery tokens, and operators, their sessions and events), which have
  * their own tests.
  */
 export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = {
@@ -804,6 +815,7 @@ export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = 
   cafe_pictures: "cafe_id",
   operators: null,
   operator_sessions: null,
+  operator_events: null,
   cafe_payments: "cafe_id",
   cafe_payment_voids: "cafe_id",
 };

@@ -19,8 +19,6 @@ readonly SRV_DIR=/srv/$APP
 readonly ENVIRONMENTS=(production staging)
 # Primary key fingerprint of Docker's apt repository signing key, as Docker publishes it.
 readonly DOCKER_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
-# Caddy runs from its official image (multi-arch index digest); bump both together to upgrade it.
-readonly CADDY_IMAGE=caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
 readonly EDGE_DIR=$OPT_DIR/edge
 # Settings of the backup scripts and the failure alert (backup.conf), and the off-site remote's rclone.conf.
 readonly CONF_DIR=/etc/$APP
@@ -37,6 +35,13 @@ fail() {
   exit 1
 }
 log() { echo "provision: $*"; }
+
+# Caddy runs from its official image, pinned by tag and multi-arch index digest in caddy.Dockerfile (where Dependabot
+# reads it); bump both together to upgrade it.
+CADDY_IMAGE=$(sed -n 's/^FROM //p' "$SCRIPT_DIR/caddy.Dockerfile")
+readonly CADDY_IMAGE
+[[ $CADDY_IMAGE =~ ^caddy:[A-Za-z0-9.-]+@sha256:[0-9a-f]{64}$ ]] ||
+  fail "$SCRIPT_DIR/caddy.Dockerfile must hold one line 'FROM caddy:<tag>@sha256:<digest>'."
 
 # Installs stdin at $1 with mode $2 (owner root) unless it already has that content; returns 1 when nothing changed.
 # Callers test its status, which turns off `set -e` inside it, so every step fails explicitly.

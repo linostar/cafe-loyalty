@@ -3,14 +3,24 @@ import { apiMessage, apiText } from "./api-messages.js";
 import { cafePlanSchema, cardColorsShapeSchema, logoHashSchema, stampShapeShapeSchema } from "./admin.js";
 import { DEFAULT_CARD_COLORS } from "./card-colors.js";
 import { WIN_BACK_MAX_COOLDOWN_DAYS, WIN_BACK_OFFER_DAYS } from "./campaigns.js";
+import { singleLine } from "./holder-name.js";
 import { centsSchema } from "./money.js";
 import { syncSignatureSchema } from "./sync.js";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
-const text = (max: number) => z.string().trim().min(1, apiText("Fill this in.")).max(max, apiMessage("Use at most {max} characters.", { max }));
+/** A name on one line (singleLine): no line breaks, control or invisible format characters reach what is stored. */
+const text = (max: number) =>
+  z
+    .string()
+    .transform(singleLine)
+    .pipe(z.string().min(1, apiText("Fill this in.")).max(max, apiMessage("Use at most {max} characters.", { max })));
 const timestamp = z.iso.datetime({ offset: false });
 /** An Arabic name the café may leave out: blank ("") means none, stored as NULL and shown in English (`arabicOr`). */
-const optionalArabic = (max: number) => z.string().trim().max(max, apiMessage("Use at most {max} characters.", { max }));
+const optionalArabic = (max: number) =>
+  z
+    .string()
+    .transform(singleLine)
+    .pipe(z.string().max(max, apiMessage("Use at most {max} characters.", { max })));
 
 /** The Arabic name to show: the café's own, or the English one when it left the Arabic out (null or blank). */
 export function arabicOr(ar: string | null | undefined, en: string): string {

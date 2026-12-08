@@ -51,6 +51,7 @@ export { EMAIL_UNDO_PATH, EMAIL_UNDO_TTL_SECONDS, signEmailUndoToken, verifyEmai
 export { FEEDBACK_PATH, feedbackUrl, loadFeedbackRequest, signFeedbackToken, verifyFeedbackToken } from "./feedback.js";
 export { loadCardOffer, offerKey, type CardOffer } from "./offers.js";
 export { base64PemSchema, keyFitsCertificate } from "./pem.js";
+export { originSchema } from "./config.js";
 export { APP_GROUP_ROLE, OWNER_GROUP_ROLE } from "./roles.js";
 export {
   APPLE_PASS_LAYOUT_VERSION,
@@ -81,6 +82,7 @@ export {
   type ApplePassRegistrationsTable,
   type ApplePassesTable,
   type AuditActorType,
+  type OperatorEventAction,
   type AuditLogTable,
   type CafePaymentsTable,
   type CafePlan,

@@ -104,6 +104,25 @@ describe("operators (AC 39)", () => {
     expect(await errorCodeOf(insert({ expires_at: hours(30), created_at: hours(20) }))).toBe(PERMISSION_DENIED);
   });
 
+  it("append their own account events, and never change, delete or backdate one (migration 0043)", async () => {
+    const first = await createOperator();
+    const second = await createOperator();
+    const record = (as: string, operatorId: string, extra: object = {}) =>
+      withOperator(testDb.app.db, as, (trx) => trx.insertInto("operator_events").values({ operator_id: operatorId, action: "operator.signed_in", client: "198.51.100.1", ...extra }).execute());
+    await record(first.operatorId, first.operatorId);
+    expect(await withOperator(testDb.app.db, first.operatorId, (trx) => trx.selectFrom("operator_events").select(["operator_id", "action", "client"]).execute())).toEqual([
+      { operator_id: first.operatorId, action: "operator.signed_in", client: "198.51.100.1" },
+    ]);
+    // Not another operator's, not an unknown action, not with a time of its choosing.
+    expect(await errorCodeOf(record(first.operatorId, second.operatorId))).toBe(PERMISSION_DENIED);
+    expect(await errorCodeOf(record(first.operatorId, first.operatorId, { action: "operator.made_up" }))).toBe(CHECK_VIOLATION);
+    expect(await errorCodeOf(record(first.operatorId, first.operatorId, { occurred_at: new Date(0) }))).toBe(PERMISSION_DENIED);
+    expect(await withOperator(testDb.app.db, second.operatorId, (trx) => trx.selectFrom("operator_events").select("id").execute())).toEqual([]);
+    expect(await withCafe(testDb.app.db, cafeA, (trx) => trx.selectFrom("operator_events").select("id").execute())).toEqual([]);
+    expect(await errorCodeOf(withOperator(testDb.app.db, first.operatorId, (trx) => sql`DELETE FROM operator_events`.execute(trx)))).toBe(PERMISSION_DENIED);
+    expect(await errorCodeOf(withOperator(testDb.app.db, first.operatorId, (trx) => sql`UPDATE operator_events SET client = 'x'`.execute(trx)))).toBe(PERMISSION_DENIED);
+  });
+
   it("list every café's id, and no more, through cafes_for_operator", async () => {
     const { rows } = await sql<{ cafe_id: string }>`SELECT cafe_id FROM cafes_for_operator()`.execute(testDb.app.db);
     expect(rows.map((row) => row.cafe_id)).toEqual(expect.arrayContaining([cafeA, cafeB]));

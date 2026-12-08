@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PAIRING_CODE_ALPHABET,
   arabicOr,
+  cafeUpdateSchema,
   deviceCatalogSchema,
   devicePairProofPayload,
   googleReviewUrlSchema,
@@ -11,6 +12,7 @@ import {
   loyaltyProgramSchema,
   orderTypeUpdateSchema,
   pairRequestSchema,
+  staffCreateSchema,
   staffPinSchema,
   winBackSettingsSchema,
 } from "./cafe-setup.js";
@@ -92,6 +94,16 @@ describe("orderTypeUpdateSchema", () => {
   it("needs at least one field", () => {
     expect(orderTypeUpdateSchema.safeParse({}).success).toBe(false);
     expect(orderTypeUpdateSchema.safeParse({ active: false }).success).toBe(true);
+  });
+});
+
+describe("names", () => {
+  it("are kept on one line, without control or invisible format characters", () => {
+    // A line break and a link of the writer's own would otherwise reach the plain-text email that names the café.
+    expect(cafeUpdateSchema.parse({ name: "  Café Najjar\r\n\nOpen this:\thttps://evil.example \u202E\u0007\u200B " })).toEqual({ name: "Café Najjar Open this: https://evil.example" });
+    expect(cafeUpdateSchema.safeParse({ name: " \n\u200B " }).success).toBe(false);
+    expect(staffCreateSchema.parse({ name: "Rana\nHaddad", pin: "482915" }).name).toBe("Rana Haddad");
+    expect(loyaltyProgramSchema.parse({ stampsRequired: 8, rewardNameAr: "قهوة\nمجانية", rewardNameEn: "Free\ncoffee" })).toMatchObject({ rewardNameAr: "قهوة مجانية", rewardNameEn: "Free coffee" });
   });
 });
 
