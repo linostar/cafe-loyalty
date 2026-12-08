@@ -8,12 +8,12 @@ import { PageStatus, useApiData } from "./session.js";
 const AR = {
   Members: "الأعضاء",
   "Members of {name}": "أعضاء {name}",
-  "Everyone with a loyalty card here, newest first. Search with part of a name or email, or with a full mobile number.":
-    "كل من لديه بطاقة ولاء هنا، الأحدث أولاً. ابحث بجزء من اسم أو بريد إلكتروني، أو برقم جوال كامل.",
+  "Everyone with a loyalty card here, newest first. Search with part of a name, or with a full email address or mobile number.":
+    "كل من لديه بطاقة ولاء هنا، الأحدث أولاً. ابحث بجزء من اسم، أو ببريد إلكتروني كامل أو رقم جوال كامل.",
   "A member who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.":
     "العضو الذي انضم قبل تغيير إشعار الخصوصية يظهر باسمه فقط: فقد قيل له إن المقهى لا يرى رقمه ولا بريده الإلكتروني.",
   "Search members": "البحث في الأعضاء",
-  "Part of a name or email, or a full mobile number such as 70 123 456.": "جزء من اسم أو بريد إلكتروني، أو رقم جوال كامل مثل ⁦70 123 456⁩.",
+  "Part of a name, or a full email address, or a full mobile number such as 70 123 456.": "جزء من اسم، أو بريد إلكتروني كامل، أو رقم جوال كامل مثل ⁦70 123 456⁩.",
   Search: "بحث",
   "Show all": "عرض الكل",
   Name: "الاسم",
@@ -216,7 +216,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
         {cafeName === undefined ? t("Members") : t("Members of {name}", { name: cafeName })}
       </h2>
       <p className="page-intro">
-        {t("Everyone with a loyalty card here, newest first. Search with part of a name or email, or with a full mobile number.")}{" "}
+        {t("Everyone with a loyalty card here, newest first. Search with part of a name, or with a full email address or mobile number.")}{" "}
         {t("A member who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.")}
       </p>
       <form
@@ -235,7 +235,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
           autoComplete="off"
           value={typed}
           onChange={setTyped}
-          hint={t("Part of a name or email, or a full mobile number such as 70 123 456.")}
+          hint={t("Part of a name, or a full email address, or a full mobile number such as 70 123 456.")}
           maxLength={254}
           optional
         />

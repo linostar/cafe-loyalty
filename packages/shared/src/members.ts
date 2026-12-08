@@ -9,7 +9,7 @@ export const MEMBERS_PAGE_SIZE = 25;
  * searched name, number or email travels in the body and never in an address that access logs record.
  */
 export const membersRequestSchema = z.object({
-  /** Part of a name or email, or a full phone number; empty or left out lists every member. */
+  /** Part of a name, or a full email address or phone number; empty or left out lists every member. */
   query: z.string().trim().max(254, apiText("Search with at most 254 characters.")).optional(),
   page: z.int(apiText("Use a page number from the list.")).min(1, apiText("Use a page number from the list.")).max(100_000, apiText("Use a page number from the list.")),
 });

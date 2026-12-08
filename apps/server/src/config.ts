@@ -50,7 +50,7 @@ const serverEnvSchema = z.object({
     .refine((value) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(value), "Use a name with at least one letter, digit or sign."),
   /** Secret pepper for the HMAC lookup hashes of phone numbers and recovery emails (AC 6). Never change it. */
   PHONE_LOOKUP_PEPPER: secretBytes("PHONE_LOOKUP_PEPPER"),
-  /** AES-256-GCM keys for phone numbers at rest. */
+  /** AES-256-GCM keys for phone numbers and, since migration 0044, recovery emails at rest. */
   PHONE_ENCRYPTION_KEYS: keyringSchema,
   /** HMAC-SHA256 keys that sign card QR codes (AC 7). */
   CARD_QR_KEYS: keyringSchema,

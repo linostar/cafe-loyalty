@@ -2,9 +2,10 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node
 import { signEmailUndoToken, signFeedbackToken } from "@cafe-loyalty/db";
 import { STAMP_SHAPE_PATHS } from "@cafe-loyalty/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hashToken } from "./credentials.js";
-import { decryptPhone } from "./customer-crypto.js";
+import { encryptCardEmails } from "./card-emails.js";
+import { decryptPhone, emailLookup, readCardEmail } from "./customer-crypto.js";
 import { MIN_SIGNUP_MS } from "./customer-pages.js";
 import { stampPicturePng } from "./stamp-picture.js";
 import { OPERATOR_NAME, PUBLIC_URL, TEST_SECRETS, useApiHarness, withCookie, type Harness, type SignedUpOwner } from "./testing/api-harness.js";
@@ -1170,6 +1171,154 @@ describe("email change undo", () => {
     const blocked = await h.app.inject({ method: "POST", url: path, ...formBody({ email: "rana@example.com", lang: "en" }) });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.body).toContain("Too many attempts.");
+  });
+});
+
+describe("recovery emails at rest (migration 0044)", () => {
+  interface Stored {
+    id: string;
+    cafe_id: string;
+    email: string | null;
+    email_lookup: Buffer | null;
+    email_ciphertext: Buffer | null;
+    email_key_id: string | null;
+  }
+  const stored = async (cardId: string): Promise<Stored> => {
+    const { rows } = await context.admin.query<Stored>("SELECT id, cafe_id, email, email_lookup, email_ciphertext, email_key_id FROM app.cards WHERE id = $1", [cardId]);
+    if (rows[0] === undefined) {
+      throw new Error("No such card.");
+    }
+    return rows[0];
+  };
+  /** The address in the card's ciphertext alone; a test fails if it does not decrypt. */
+  const encrypted = (row: Stored): string | null =>
+    readCardEmail(TEST_SECRETS, { cafeId: row.cafe_id, cardId: row.id }, { ...row, email: null }, {
+      error: () => {
+        throw new Error("The stored address did not decrypt.");
+      },
+    });
+  /** The clear value, the lookup and the ciphertext all hold `email` (or nothing, for null). */
+  const expectInStep = async (cardId: string, email: string | null) => {
+    const row = await stored(cardId);
+    expect(row.email).toBe(email);
+    expect(encrypted(row)).toBe(email);
+    expect(row.email_lookup?.toString("hex") ?? null).toBe(email === null ? null : emailLookup(TEST_SECRETS, email).toString("hex"));
+    expect(row.email_key_id === null).toBe(email === null);
+  };
+  const setEmail = async (h: Harness, secret: string, email: string) => {
+    const response = await h.app.inject({ method: "POST", url: `/c/${secret}/email`, ...formBody(email === "" ? { remove: "yes", lang: "en" } : { email, lang: "en" }) });
+    await h.background.drain();
+    return response;
+  };
+  const quiet = { error: () => undefined };
+
+  it("keeps the clear value, the lookup and the ciphertext in step through signup, a change, an undo and a removal", async () => {
+    const h = await cafeWithJoinCode();
+    const first = `rana-${randomUUID()}@example.com`;
+    const second = `sami-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: first }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    await expectInStep(cardId, first);
+    // A card without an address has none of the four.
+    await expectInStep((await cardRow(secretOf(await join(h.app, h.code, uniquePhone()))))?.id ?? "missing", null);
+    await setEmail(h, secret, second);
+    await expectInStep(cardId, second);
+    const undoPath = new RegExp(`${PUBLIC_URL}(/u/[A-Za-z0-9._-]+)`).exec(h.mailer.sent[0]?.text ?? "")?.[1] ?? "missing";
+    const undone = await h.app.inject({ method: "POST", url: undoPath, ...formBody({ email: first, lang: "en" }) });
+    expect(undone.statusCode).toBe(303);
+    await expectInStep(cardId, first);
+    await setEmail(h, secretOf(undone), "");
+    await expectInStep(cardId, null);
+  });
+
+  it("shows the settings page and tells the old address from the ciphertext alone", async () => {
+    const h = await cafeWithJoinCode();
+    const email = `rana-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // The clear column cannot be emptied beside its lookup (cards_email_pair), so it gets another address: nothing may
+    // read it. The lookup is not touched, so the ciphertext stays (the trigger acts on a changed lookup).
+    await context.admin.query("UPDATE app.cards SET email = 'decoy@example.org' WHERE id = $1", [cardId]);
+    expect(encrypted(await stored(cardId))).toBe(email);
+    const settings = (await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body;
+    expect(settings).toContain("r•••@example.com");
+    expect(settings).not.toContain("example.org");
+    await setEmail(h, secret, `sami-${randomUUID()}@example.com`);
+    expect(h.mailer.sent.map((mail) => mail.to)).toEqual([email]);
+  });
+
+  it("drops the ciphertext when a previous release writes another address, and start-up encrypts it, once", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: `rana-${randomUUID()}@example.com` }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // As the release before this one writes it: the address and its lookup, knowing no other column.
+    const later = `layla-${randomUUID()}@example.com`;
+    await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, later, emailLookup(TEST_SECRETS, later)]);
+    expect(await stored(cardId)).toMatchObject({ email: later, email_ciphertext: null, email_key_id: null });
+    // Read from the clear value meanwhile.
+    expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).toContain("l•••@example.com");
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet, 1)).toBeGreaterThanOrEqual(1);
+    await expectInStep(cardId, later);
+    const before = await stored(cardId);
+    // A second run finds nothing, and leaves what the first wrote.
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toBe(0);
+    expect((await stored(cardId)).email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
+    // Removing an address the old way leaves no ciphertext behind either.
+    await context.admin.query("UPDATE app.cards SET email = NULL, email_lookup = NULL WHERE id = $1", [cardId]);
+    await expectInStep(cardId, null);
+  });
+
+  it("never encrypts an address that changed while the start-up run was reading it", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone()));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    const first = `rana-${randomUUID()}@example.com`;
+    const second = `sami-${randomUUID()}@example.com`;
+    await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, first, emailLookup(TEST_SECRETS, first)]);
+    // Another session changes the address and holds the row while the run, which read the first one, waits to write.
+    await context.admin.query("BEGIN");
+    let run: Promise<number>;
+    try {
+      await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, second, emailLookup(TEST_SECRETS, second)]);
+      run = encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+      // Until the run's write waits on this row: only then does the commit decide what it writes.
+      await vi.waitFor(
+        async () => {
+          const { rows } = await context.admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'");
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+    } finally {
+      await context.admin.query("COMMIT");
+    }
+    await run;
+    // The run read the first address and wrote nothing once it saw the second: no ciphertext of the first beside it.
+    expect(await stored(cardId)).toMatchObject({ email: second, email_ciphertext: null, email_key_id: null });
+    await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+    await expectInStep(cardId, second);
+  });
+
+  it("treats a ciphertext that does not decrypt as no address, and logs ids only", async () => {
+    const h = await cafeWithJoinCode();
+    const email = `rana-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    await context.admin.query("UPDATE app.cards SET email_ciphertext = decode(repeat('00', 40), 'hex') WHERE id = $1", [cardId]);
+    const settings = await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` });
+    expect(settings.statusCode).toBe(200);
+    expect(settings.body).not.toContain("•••@");
+    const logged = h.logs.filter((line) => line.includes("card email could not be decrypted"));
+    expect(logged.length).toBeGreaterThan(0);
+    expect(JSON.parse(logged[0] ?? "{}")).toMatchObject({ cafeId: h.owner.cafeId, cardId });
+    expect(h.logs.join("")).not.toContain(email);
+  });
+
+  it("refuses a ciphertext without its key id, or on a card with no address", async () => {
+    const h = await cafeWithJoinCode();
+    const cardId = (await cardRow(secretOf(await join(h.app, h.code, uniquePhone()))))?.id ?? "missing";
+    await expect(context.admin.query("UPDATE app.cards SET email_ciphertext = decode('00', 'hex') WHERE id = $1", [cardId])).rejects.toMatchObject({ code: "23514" });
+    await expect(context.admin.query("UPDATE app.cards SET email_ciphertext = decode('00', 'hex'), email_key_id = 'p1' WHERE id = $1", [cardId])).rejects.toMatchObject({ code: "23514" });
   });
 });
 

@@ -261,6 +261,12 @@ export interface CardsTable {
   offers_opt_in_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   email: ColumnType<string | null, never, string | null>;
   email_lookup: ColumnType<Buffer | null, never, Buffer | null>;
+  /**
+   * The address encrypted (AES-256-GCM: IV, tag, ciphertext; bound to the café and the card) and the id of its key
+   * (migration 0044). Null with no address, and on a card not yet encrypted, which is read from `email`.
+   */
+  email_ciphertext: ColumnType<Buffer | null, Buffer | null | undefined, Buffer | null>;
+  email_key_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** The card's email changes and undos so far; each undo link carries the count after its change (migration 0019). */
   email_change_seq: ColumnType<number, never, number>;
   /** The link counts every undo so far voided (an int4multirange, written and tested in SQL): those links no longer work. */
@@ -648,6 +654,8 @@ export const TABLE_COLUMNS = {
     "offers_opt_in_at",
     "email",
     "email_lookup",
+    "email_ciphertext",
+    "email_key_id",
     "phone_confirmed_at",
     "phone_disputed_at",
     "created_at",

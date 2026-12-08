@@ -1,10 +1,10 @@
 import { withCafe, type AuditActorType, type Database } from "@cafe-loyalty/db";
-import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
+import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, ownerEmailSchema, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
 import type { FastifyInstance } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
 import { operatorOf, ownerOf } from "./access.js";
-import { decryptPhone, phoneLookup, type CustomerSecrets } from "./customer-crypto.js";
+import { decryptPhone, emailLookup, phoneLookup, readCardEmail, type CustomerSecrets } from "./customer-crypto.js";
 import { CONTACT_SHARED_FROM_VERSION } from "./customer-html.js";
 import { audit } from "./db-helpers.js";
 import { parseInput } from "./http-errors.js";
@@ -24,8 +24,9 @@ const containing = (text: string): string => `%${text.replace(/[\\%_]/g, (char) 
 
 /**
  * A page of the café's members (cards), newest first, in the café's transaction, and an audit entry for the view (no
- * query, no personal data). A search is a full phone number (matched by its lookup hash, through this café's cards), or
- * else part of a name or email. A card whose holder accepted the first privacy notice shows only its name: its number and
+ * query, no personal data). A search is a full phone number or a full email address (each matched by its lookup hash,
+ * the address read as the customer pages store it: addresses are encrypted, so part of one finds nothing), and any
+ * text that is no phone number is also searched as part of a name. A card whose holder accepted the first privacy notice shows only its name: its number and
  * email are neither returned nor searched, so a search cannot tell that they belong to it either.
  */
 export async function loadMembers(
@@ -33,6 +34,7 @@ export async function loadMembers(
   secrets: CustomerSecrets,
   request: MembersRequest,
   actor: { cafeId: string; actorType: AuditActorType; actorId: string },
+  log: { error: (fields: Record<string, unknown>, message: string) => void },
 ): Promise<MembersPage> {
   const text = request.query ?? "";
   const phone = text === "" ? null : normalizePhoneInput(text);
@@ -42,7 +44,10 @@ export async function loadMembers(
     cards = cards.where("customers.phone_lookup", "=", phoneLookup(secrets, phone)).where(shared);
   } else if (text !== "") {
     const pattern = containing(text);
-    cards = cards.where(sql<boolean>`(cards.holder_name ILIKE ${pattern} OR (cards.email ILIKE ${pattern} AND ${shared}))`);
+    const email = ownerEmailSchema.safeParse(text);
+    cards = email.success
+      ? cards.where(sql<boolean>`(cards.holder_name ILIKE ${pattern} OR (cards.email_lookup = ${emailLookup(secrets, email.data)} AND ${shared}))`)
+      : cards.where("cards.holder_name", "ilike", pattern);
   }
   const { total } = await cards.select(sql<string>`count(*)`.as("total")).executeTakeFirstOrThrow();
   const rows = await cards
@@ -50,6 +55,8 @@ export async function loadMembers(
       "cards.id",
       "cards.holder_name",
       "cards.email",
+      "cards.email_ciphertext",
+      "cards.email_key_id",
       "cards.stamps",
       "cards.created_at",
       "cards.phone_disputed_at",
@@ -68,7 +75,7 @@ export async function loadMembers(
       cardId: row.id,
       name: row.holder_name,
       phone: row.contact_shared && row.phone_ciphertext !== null && row.phone_key_id !== null ? decryptPhone(secrets, row.phone_key_id, row.phone_ciphertext) : null,
-      email: row.contact_shared ? row.email : null,
+      email: row.contact_shared ? readCardEmail(secrets, { cafeId: actor.cafeId, cardId: row.id }, row, log) : null,
       contactShared: row.contact_shared,
       stamps: row.stamps,
       phoneDisputedAt: row.phone_disputed_at?.toISOString() ?? null,
@@ -91,7 +98,7 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
   app.post("/members", { config: { access: "owner" } }, async (request) => {
     const owner = ownerOf(request);
     const body = parseInput(membersRequestSchema, request.body);
-    return withCafe(db, owner.cafeId, (trx) => loadMembers(trx, secrets, body, { cafeId: owner.cafeId, actorType: "owner", actorId: owner.ownerId }));
+    return withCafe(db, owner.cafeId, (trx) => loadMembers(trx, secrets, body, { cafeId: owner.cafeId, actorType: "owner", actorId: owner.ownerId }, request.log));
   });
 
   /**
@@ -129,7 +136,7 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
       if ((await trx.selectFrom("cafes").select("id").where("id", "=", id).executeTakeFirst()) === undefined) {
         throw new ApiError("NOT_FOUND", apiText("This café no longer exists. Reload the list."));
       }
-      return loadMembers(trx, secrets, body, { cafeId: id, actorType: "operator", actorId: operator.operatorId });
+      return loadMembers(trx, secrets, body, { cafeId: id, actorType: "operator", actorId: operator.operatorId }, request.log);
     });
   });
 
