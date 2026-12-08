@@ -24,10 +24,12 @@ services:
     restart: unless-stopped
     stop_grace_period: 1m
     # A process in the container never gains privileges through a setuid program. The image's entrypoint starts as root
-    # and steps down to the postgres user with setuid/setgid calls (gosu), which this does not hinder. The capability
-    # set stays Docker's default: the entrypoint needs part of it (CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID), and a
-    # set cut too far stops the database from starting.
+    # and steps down to the postgres user with setuid/setgid calls, which this does not hinder.
     security_opt: ["no-new-privileges:true"]
+    # Only what that entrypoint needs as root: to own and enter the data and socket directories (CHOWN, DAC_OVERRIDE,
+    # FOWNER) and to step down (SETGID, SETUID). A set cut further stops the database from starting.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$${POSTGRES_USER}\""]
       interval: 10s
