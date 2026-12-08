@@ -25,6 +25,7 @@ import { clearedOperatorCookie, hashPassword, hashToken, newToken, operatorSessi
 import { audit, now, secondsAgo, secondsFromNow } from "./db-helpers.js";
 import { parseInput, rateLimited } from "./http-errors.js";
 import { insertInvite, inviteLink } from "./invites.js";
+import { knownKey } from "./owner-auth.js";
 import { LOGO_BODY_LIMIT_BYTES, LOGO_UPLOADS_PER_HOUR, processLogo, processStampPicture } from "./logo-image.js";
 import { refuseLogoStampWithoutLogo, setLogo, setPicture, unsetLogo, unsetPicture } from "./logo-routes.js";
 import { RateLimiter, clientKey } from "./rate-limit.js";
@@ -188,9 +189,13 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     enforce(limits.loginPerIp, client, reply);
     const body = parseInput(loginRequestSchema, request.body);
     const accountAndClient = `${body.email} ${client}`;
+    const operator = await withLookup(db, { operatorEmail: body.email }, (trx) =>
+      trx.selectFrom("operators").select(["id", "password_hash", "password_changed_at"]).where("email", "=", body.email).executeTakeFirst(),
+    );
     // The per-account cap does not bind an address this operator signed in from before (owner-auth.ts), so failures
     // sent from elsewhere cannot keep them out of the admin screen: an operator has no password reset to lift it.
-    const known = limits.loginKnownAccountAndIp.check(accountAndClient) > 0;
+    // The mark names the password it was earned with, so one replaced since (by create-operator too) has none.
+    const known = operator !== undefined && limits.loginKnownAccountAndIp.check(knownKey(operator.id, operator.password_changed_at, client)) > 0;
     const wait = Math.max(limits.loginFailuresPerAccountAndIp.check(accountAndClient), known ? 0 : limits.loginFailuresPerAccount.check(body.email));
     if (wait > 0) {
       throw rateLimited(reply, wait);
@@ -198,9 +203,6 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     // Counted as a failure now and refunded on success, so parallel attempts cannot all pass the check above.
     limits.loginFailuresPerAccountAndIp.hit(accountAndClient);
     limits.loginFailuresPerAccount.hit(body.email);
-    const operator = await withLookup(db, { operatorEmail: body.email }, (trx) =>
-      trx.selectFrom("operators").select(["id", "password_hash"]).where("email", "=", body.email).executeTakeFirst(),
-    );
     // Checked even for an unknown email (against a throwaway hash), so the time taken tells nothing.
     const valid = await verifyPassword(operator?.password_hash, body.password);
     if (operator === undefined || !valid) {
@@ -221,9 +223,6 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     }
     limits.loginFailuresPerAccountAndIp.refund(accountAndClient);
     limits.loginFailuresPerAccount.refund(body.email);
-    if (!known) {
-      limits.loginKnownAccountAndIp.hit(accountAndClient);
-    }
     const created = await withOperator(db, operator.id, async (trx) => {
       // Compared again under a lock, so a password replaced by create-operator meanwhile leaves no session behind.
       const current = await trx.selectFrom("operators").select("password_hash").where("id", "=", operator.id).forShare().executeTakeFirst();
@@ -233,6 +232,9 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
       await recordEvent(trx, operator.id, "operator.signed_in", client);
       return { token: await startSession(trx, operator.id), session: await loadSession(trx, operator.id) };
     });
+    // Only now, after the locked comparison: a sign-in that lost to a password change earns no mark. Renewed each
+    // time, so the 30 days count from the latest sign-in.
+    limits.loginKnownAccountAndIp.restart(knownKey(operator.id, operator.password_changed_at, client));
     request.log.info({ operatorId: operator.id }, "operator signed in");
     return reply.header("set-cookie", operatorSessionCookie(created.token, OPERATOR_SESSION_ABSOLUTE_TIMEOUT_SECONDS)).send(created.session);
   });
@@ -266,7 +268,7 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     const body = parseInput(operatorPasswordChangeRequestSchema, request.body);
     refuseCommonPassword(body.newPassword, "newPassword");
     const current = await withOperator(db, operator.operatorId, (trx) =>
-      trx.selectFrom("operators").select(["password_hash", "email"]).where("id", "=", operator.operatorId).executeTakeFirstOrThrow(),
+      trx.selectFrom("operators").select("password_hash").where("id", "=", operator.operatorId).executeTakeFirstOrThrow(),
     );
     if (!(await verifyPassword(current.password_hash, body.currentPassword))) {
       throw new ApiError("VALIDATION_FAILED", apiText("The current password is wrong. Check it and try again."), [{ path: "currentPassword", issue: apiText("The current password is wrong. Check it and try again.") }]);
@@ -283,8 +285,6 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
       await trx.deleteFrom("operator_sessions").where("operator_id", "=", operator.operatorId).execute();
       await recordEvent(trx, operator.operatorId, "operator.password_changed", clientKey(request.ip));
     });
-    // The addresses the old password signed in from are no longer known ones.
-    limits.loginKnownAccountAndIp.clearWhere((key) => key.startsWith(`${current.email} `));
     request.log.info({ operatorId: operator.operatorId }, "operator password changed");
     return reply.code(204).header("set-cookie", clearedOperatorCookie).send();
   });

@@ -183,12 +183,18 @@ export function deviceOf(request: FastifyRequest): DeviceContext {
  * It checks that the route says what guards it; the guard itself is the handler's.
  */
 export function requireDeclaredProtection(app: FastifyInstance): void {
-  app.addHook("onRoute", (route) => {
-    if (route.config?.access === undefined && route.config?.protectedBy === undefined) {
+  // `this` is the plugin the route is registered in: `config.access` counts only where registerAccessControl enforces
+  // it. Anywhere else nothing checks it, so it must not stand in for a declared protection.
+  app.addHook("onRoute", function (this: FastifyInstance, route) {
+    const accessEnforced = this.hasDecorator(ACCESS_CONTROLLED) && route.config?.access !== undefined;
+    if (!accessEnforced && route.config?.protectedBy === undefined) {
       throw new Error(`Route ${String(route.method)} ${route.url} must declare config.protectedBy (how its handler guards it), or config.access under /api.`);
     }
   });
 }
+
+/** Marks the plugin registerAccessControl guards, and every plugin inside it. */
+const ACCESS_CONTROLLED = "accessControlled";
 
 /**
  * Enforces each route's declared access within the registering plugin: refuses to register a route that declares
@@ -268,6 +274,7 @@ export function registerAccessControl(app: FastifyInstance, db: Kysely<Database>
     }
   }
 
+  app.decorate(ACCESS_CONTROLLED, true);
   app.decorateRequest("owner", null);
   app.decorateRequest("device", null);
   app.decorateRequest("operator", null);

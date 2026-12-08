@@ -56,6 +56,10 @@ export const loadCheckEnv = (source: Source): CheckEnv =>
  */
 export const originSchema = (app: string, example: string) =>
   z.url({ protocol: /^https?$/ }).refine((value) => {
+    // Runs even when the value is no URL at all (the format issue is then already listed): never throw here.
+    if (!URL.canParse(value)) {
+      return false;
+    }
     const url = new URL(value);
     return url.pathname === "/" && url.search === "" && url.hash === "";
   }, `Use the ${app}'s address without a path, such as ${example}.`);

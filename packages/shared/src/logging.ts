@@ -51,6 +51,13 @@ function isDatabaseError(error: Error): error is Error & { code: string } {
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && typeof severity === "string";
 }
 
+/** An error's stack after its header ("name: message"), which can run over several lines when the message does. */
+function stackFrames(error: Error): string {
+  const stack = error.stack ?? "";
+  const header = stack.indexOf(error.message);
+  return header === -1 ? stack : stack.slice(header + error.message.length);
+}
+
 function serializeDatabaseError(error: Error & { code: string }): Record<string, unknown> {
   // Class 22 (data exception) quotes the value it refused ('invalid input syntax for type uuid: "..."'); the text of
   // the other classes names schema objects only. The stack starts with the message, so only its frames are kept.
@@ -58,7 +65,7 @@ function serializeDatabaseError(error: Error & { code: string }): Record<string,
   const serialized: Record<string, unknown> = {
     type: error.constructor.name,
     message: withheld ? `PostgreSQL error ${error.code} (its text is withheld: it can quote a value)` : error.message,
-    stack: (error.stack ?? "")
+    stack: stackFrames(error)
       .split("\n")
       .filter((line) => /^\s+at /.test(line))
       .join("\n"),

@@ -119,7 +119,10 @@ const orderTypeFields = {
 
 export const orderTypeCreateSchema = z.object({ ...orderTypeFields, active: orderTypeFields.active.default(true) });
 export const orderTypeUpdateSchema = z.object(orderTypeFields).partial().refine(atLeastOneField, apiText("Change at least one field."));
-export const orderTypeSchema = z.object({ id: z.uuid(), ...orderTypeFields });
+// In a response, names are what is stored: the clean-up and the "not empty" rule are for writes only, so a name saved
+// before them (one that singleLine would empty, for example) never makes a client refuse the whole response.
+const storedProgramSchema = loyaltyProgramSchema.extend({ rewardNameAr: z.string(), rewardNameEn: z.string() });
+export const orderTypeSchema = z.object({ id: z.uuid(), ...orderTypeFields, nameAr: z.string(), nameEn: z.string() });
 
 /** Everything the dashboard's café setup screen shows. */
 export const cafeSetupSchema = z.object({
@@ -147,7 +150,7 @@ export const cafeSetupSchema = z.object({
     // The stamp shape (the owner or the operator); the default for a server from before it.
     stampShape: stampShapeShapeSchema,
   }),
-  program: loyaltyProgramSchema.nullable(),
+  program: storedProgramSchema.nullable(),
   orderTypes: z.array(orderTypeSchema),
 });
 
@@ -364,7 +367,7 @@ export const deviceCatalogSchema = z.object({
    */
   winBackOffers: z.array(winBackOfferSchema).default([]),
   orderTypes: z.array(z.object({ id: z.uuid(), nameAr: z.string(), nameEn: z.string(), priceCents: centsSchema, costCents: centsSchema, stampsEarned: z.int() })),
-  program: loyaltyProgramSchema.nullable(),
+  program: storedProgramSchema.nullable(),
 });
 
 /**

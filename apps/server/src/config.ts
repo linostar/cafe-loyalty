@@ -137,7 +137,7 @@ const serverEnvSchema = z.object({
       context.addIssue({ code: "custom", path: ["BUILT_AT"], message: "Set it in production to the release's build time, as the counter build has it." });
     }
     for (const key of ["DASHBOARD_URL", "COUNTER_URL", "PUBLIC_URL"] as const) {
-      if (new URL(env[key]).protocol !== "https:") {
+      if (URL.canParse(env[key]) && new URL(env[key]).protocol !== "https:") {
         context.addIssue({ code: "custom", path: [key], message: "Use an https address in production." });
       }
     }
