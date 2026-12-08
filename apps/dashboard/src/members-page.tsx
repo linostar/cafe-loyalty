@@ -1,6 +1,7 @@
 import { membersPageSchema, plural, type Member } from "@cafe-loyalty/shared";
 import { useRef, useState, type ReactNode } from "react";
-import { Field } from "./forms.js";
+import { apiRequest, noContent } from "./api.js";
+import { ConfirmButton, Field, FormError, Notice, useSubmit } from "./forms.js";
 import { dateFormat, useLang, useT } from "./i18n.js";
 import { PageStatus, useApiData } from "./session.js";
 
@@ -30,21 +31,53 @@ const AR = {
   Previous: "السابقة",
   Next: "التالية",
   "Page {page} of {pages}": "الصفحة {page} من {pages}",
+  "Number disputed since {date}": "الرقم متنازع عليه منذ {date}",
+  "A number is disputed when someone else signed up here with the same number. The counter then refuses stamps by number for that card; its QR code still works.":
+    "يصبح الرقم متنازعاً عليه عندما يسجّل شخص آخر هنا بالرقم نفسه. عندها يرفض الكاونتر الأختام بالرقم لتلك البطاقة، ويبقى رمز QR الخاص بها يعمل.",
+  "Confirm a number only when you know that the card's holder owns it: stamps by number then work again for that card.":
+    "أكّد الرقم فقط إذا كنت تعرف أن صاحب البطاقة هو صاحب الرقم: عندها تعود الأختام بالرقم إلى العمل لتلك البطاقة.",
+  "Confirm the number": "تأكيد الرقم",
+  "Confirm the number of {name}": "تأكيد الرقم للعضو {name}",
+  "Yes, it is their number": "نعم، هذا رقمه",
+  "Yes, it is their number: {name}": "نعم، هذا رقمه: {name}",
+  "Confirm the number of the member who joined on {date}": "تأكيد الرقم للعضو الذي انضم في {date}",
+  "Yes, it is their number: the member who joined on {date}": "نعم، هذا رقمه: العضو الذي انضم في {date}",
+  "The number is confirmed. Stamps by number work again for this card.": "تم تأكيد الرقم. عادت الأختام بالرقم إلى العمل لهذه البطاقة.",
 } as const;
+
+/** The id of the text that says what confirming a disputed number does, read with each of its buttons. */
+const DISPUTE_HINT = "members-dispute-hint";
 
 const FOUND = {
   en: { one: "{n} member.", other: "{n} members." },
   ar: { one: "عضو واحد.", two: "عضوان.", few: "{n} أعضاء.", other: "{n} عضواً." },
 };
 
-function Row({ member }: { member: Member }) {
+/** `onConfirm`, for the owner only: confirms that a disputed number is this member's. */
+function Row({ member, pending, onConfirm }: { member: Member; pending: boolean; onConfirm?: (() => void) | undefined }) {
   const t = useT(AR);
   const lang = useLang();
+  // Each member's buttons have a name of their own: the member's, or, without one, when they joined (to the minute).
+  const joined = dateFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(member.joinedAt));
+  const named =
+    member.name === null
+      ? { name: t("Confirm the number of the member who joined on {date}", { date: joined }), confirmName: t("Yes, it is their number: the member who joined on {date}", { date: joined }) }
+      : { name: t("Confirm the number of {name}", { name: member.name }), confirmName: t("Yes, it is their number: {name}", { name: member.name }) };
   return (
     // Each cell names its column (`data-label`): below the wide layout a row is a card, its cells labelled lines (styles.css).
     <tr>
       <td data-label={t("Name")}>{member.name === null ? t("No name given") : <bdi>{member.name}</bdi>}</td>
-      <td data-label={t("Mobile number")}>{!member.contactShared ? t("Not shared") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}</td>
+      <td data-label={t("Mobile number")}>
+        {!member.contactShared ? t("Not shared") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}
+        {member.phoneDisputedAt === null ? null : (
+          <span className="member-dispute">
+            <span className="badge badge-warning">{t("Number disputed since {date}", { date: dateFormat(lang, { dateStyle: "medium" }).format(new Date(member.phoneDisputedAt)) })}</span>
+            {onConfirm === undefined ? null : (
+              <ConfirmButton label={t("Confirm the number")} confirmLabel={t("Yes, it is their number")} {...named} pending={pending} onConfirm={onConfirm} describedBy={DISPUTE_HINT} />
+            )}
+          </span>
+        )}
+      </td>
       <td data-label={t("Email")}>{!member.contactShared ? t("Not shared") : member.email === null ? t("None") : <bdi dir="ltr">{member.email}</bdi>}</td>
       <td data-label={t("Stamps")}>{member.stamps}</td>
       <td data-label={t("Joined")}>
@@ -57,15 +90,29 @@ function Row({ member }: { member: Member }) {
 /**
  * The café's members with their names, numbers and emails, a page at a time, with a search: the owner's `/members`
  * (`POST /api/members`) and the operator's `/admin/cafes/<id>/members`. Never on the counter: staff see a member only by
- * their card.
+ * their card. Both see which numbers are disputed; with `clearDisputePath` (the owner's page) each has a button that
+ * confirms the number is its member's, at the address this gives for the member's card.
  */
-export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; cafeName?: string; back?: ReactNode }) {
+export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { endpoint: string; cafeName?: string; back?: ReactNode; clearDisputePath?: (cardId: string) => string }) {
   const t = useT(AR);
   const lang = useLang();
+  const { pending, error, submit } = useSubmit();
+  // The search and page a number was confirmed on: its notice goes when another search or page is asked for.
+  const [confirmedOn, setConfirmedOn] = useState<{ query: string; page: number } | null>(null);
   const [typed, setTyped] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const [request, setRequest] = useState<{ query: string; page: number }>({ query: "", page: 1 });
-  const [state, , retry] = useApiData(endpoint, membersPageSchema, 0, request);
+  const [state, setPage, retry] = useApiData(endpoint, membersPageSchema, 0, request);
+  const confirmNumber = (member: Member, path: string) => {
+    setConfirmedOn(null);
+    void submit(() => apiRequest("POST", path, noContent)).then((result) => {
+      if (result.ok) {
+        // The page shown stays as it is, but for this member's mark: no second view of the members is asked for.
+        setPage((current) => ({ ...current, items: current.items.map((item) => (item.cardId === member.cardId ? { ...item, phoneDisputedAt: null } : item)) }));
+        setConfirmedOn(request);
+      }
+    });
+  };
   // A page past the last one (members deleted while paging) answers with no members and a single page: rather than say
   // "No members yet" with no way to page back, the page asks for the last page there is.
   // What is shown answers what was last asked. Until a new search or page answers, the shown one is the previous
@@ -92,6 +139,14 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
     content = (
       <>
         <p aria-live="polite">{plural(lang, FOUND, total)}</p>
+        <FormError message={error} />
+        <Notice>{confirmedOn === request ? t("The number is confirmed. Stamps by number work again for this card.") : null}</Notice>
+        {items.some((member) => member.phoneDisputedAt !== null) ? (
+          <p id={DISPUTE_HINT} className="page-intro">
+            {t("A number is disputed when someone else signed up here with the same number. The counter then refuses stamps by number for that card; its QR code still works.")}
+            {clearDisputePath === undefined ? null : ` ${t("Confirm a number only when you know that the card's holder owns it: stamps by number then work again for that card.")}`}
+          </p>
+        ) : null}
         {items.length === 0 ? (
           <p className="empty">{query === "" ? t("No members yet. Customers who sign up with your café's QR code appear here.") : t("No members match this search.")}</p>
         ) : (
@@ -109,7 +164,18 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
               </thead>
               <tbody>
                 {items.map((member) => (
-                  <Row key={member.cardId} member={member} />
+                  <Row
+                    key={member.cardId}
+                    member={member}
+                    pending={pending}
+                    onConfirm={
+                      clearDisputePath === undefined
+                        ? undefined
+                        : () => {
+                            confirmNumber(member, clearDisputePath(member.cardId));
+                          }
+                    }
+                  />
                 ))}
               </tbody>
             </table>
@@ -146,7 +212,7 @@ export function MembersPage({ endpoint, cafeName, back }: { endpoint: string; ca
   return (
     <section aria-labelledby="members-page-title">
       {back}
-      <h2 id="members-page-title" tabIndex={-1}>
+      <h2 id="members-page-title" tabIndex={-1} data-focus-after-change>
         {cafeName === undefined ? t("Members") : t("Members of {name}", { name: cafeName })}
       </h2>
       <p className="page-intro">

@@ -25,10 +25,19 @@ export const memberSchema = z.object({
   email: z.string().nullable(),
   contactShared: z.boolean(),
   stamps: z.int().min(0),
+  /**
+   * When someone else signed up at this café with this card's number: the counter then refuses stamps by number for the
+   * card (its QR still works) until the owner confirms the number is its holder's. Null when not disputed, and from a
+   * server from before this field (a rollback).
+   */
+  phoneDisputedAt: z.iso.datetime({ offset: false }).nullable().default(null),
   joinedAt: z.iso.datetime({ offset: false }),
 });
 
 /**
+ * The owner's confirmation that a disputed number is its card holder's: `POST /api/members/:id/phone-dispute/clear`,
+ * with the card's id and an empty body, answers 204 (also when the card was not disputed).
+ *
  * A page of members, newest first, with how many match in all, and the search it answers (as trimmed, "" for none): the
  * page pages on only while what it shows answers what it last asked.
  */

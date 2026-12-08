@@ -82,6 +82,61 @@ describe("MembersPage", () => {
     expect(sent(fetch, 1).body).toEqual({ query: "", page: 2 });
   });
 
+  it("marks a disputed number, and the owner's page confirms it after asking, at the card's own address", async () => {
+    const disputed = { ...shared, phoneDisputedAt: "2026-11-20T09:00:00.000Z" };
+    const fetch = vi.fn((path: string, init?: RequestInit) =>
+      Promise.resolve(path.endsWith("/clear") ? new Response(null, { status: 204 }) : respond({ items: [disputed, older], total: 2, query: "", page: (JSON.parse(init?.body as string) as { page: number }).page, pageSize: MEMBERS_PAGE_SIZE })),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
+    const row = (await screen.findByText("Test Member")).closest("tr") ?? document.body;
+    expect(within(row).getByText(/^Number disputed since /)).toBeInTheDocument();
+    // What confirming means is read with the button, and nothing is sent before the second step.
+    const ask = within(row).getByRole("button", { name: "Confirm the number of Test Member" });
+    expect(ask).toHaveAccessibleDescription(/Confirm a number only when you know that the card's holder owns it/);
+    expect(screen.getAllByRole("button", { name: /^Confirm the number/ })).toHaveLength(1);
+    fireEvent.click(ask);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole("button", { name: "Yes, it is their number: Test Member" }));
+    expect(await screen.findByText("The number is confirmed. Stamps by number work again for this card.")).toBeInTheDocument();
+    const [path, init] = fetch.mock.calls[1] ?? [];
+    expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}/phone-dispute/clear`, method: "POST", body: "{}" });
+    // The mark and its button go, with no second request for the members.
+    expect(screen.queryByText(/^Number disputed since /)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
+  });
+
+  it("names each member's button apart, and drops the notice with the next search", async () => {
+    const nameless = (cardId: string, joinedAt: string) => ({ ...older, cardId, name: null, joinedAt, phoneDisputedAt: "2026-11-20T09:00:00.000Z" });
+    const items = [nameless("5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f11", "2026-09-01T09:00:00.000Z"), nameless("5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f12", "2026-09-02T10:30:00.000Z")];
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string) as { query?: string; page?: number };
+      return Promise.resolve(path.endsWith("/clear") ? new Response(null, { status: 204 }) : respond({ items, total: 2, query: body.query ?? "", page: body.page, pageSize: MEMBERS_PAGE_SIZE }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
+    const asks = await screen.findAllByRole("button", { name: /^Confirm the number of the member who joined on / });
+    expect(new Set(asks.map((button) => button.getAttribute("aria-label"))).size).toBe(2);
+    fireEvent.click(asks[0] ?? document.body);
+    fireEvent.click(screen.getByRole("button", { name: /^Yes, it is their number: the member who joined on / }));
+    const notice = "The number is confirmed. Stamps by number work again for this card.";
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("shows the operator a disputed number with no way to confirm it", async () => {
+    const fetch = vi.fn(() => Promise.resolve(respond({ items: [{ ...shared, phoneDisputedAt: "2026-11-20T09:00:00.000Z" }], total: 1, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE })));
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members" cafeName="Fake Café" />);
+    expect(await screen.findByText(/^Number disputed since /)).toBeInTheDocument();
+    expect(screen.getByText(/^A number is disputed when someone else signed up here/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
+  });
+
   it("searches from the first page, says when nothing matches, and Show all clears the search and focuses the box", async () => {
     const fetch = stubMembers();
     render(<MembersPage endpoint="/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members" cafeName="Fake Café" />);

@@ -267,8 +267,11 @@ export interface CardsTable {
   email_undo_voided: ColumnType<string, never, string>;
   /** When the card was first scanned at a counter: only then may it be stamped by phone number. */
   phone_confirmed_at: ColumnType<Date | null, never, Date>;
-  /** When another card here signed up with the same number: from then on this card is never stamped by number. */
-  phone_disputed_at: ColumnType<Date | null, never, Date>;
+  /**
+   * When another card here signed up with the same number: from then on this card is not stamped by number, until the
+   * owner confirms the number is its holder's on the Members page, which clears it (NULL).
+   */
+  phone_disputed_at: ColumnType<Date | null, never, Date | null>;
   /** The holder's name, given at signup (parseHolderName); null on cards made before it was asked (migration 0032). */
   holder_name: ColumnType<string | null, string | null | undefined, never>;
   /** The privacy notice accepted at signup (migration 0042): from 2, the Members page shows the number and email. */

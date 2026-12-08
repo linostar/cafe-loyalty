@@ -51,7 +51,7 @@ async function membersApp() {
   const rana = await member(owner.cafeId, { name: "Rana Haddad", phone: phones.rana, email: "rana@example.com", notice: 2, minutesAgo: 1 });
   const omar = await member(owner.cafeId, { name: "Omar Khoury", phone: phones.omar, email: "omar_k@example.com", notice: 2, minutesAgo: 2 });
   const older = await member(owner.cafeId, { name: "Layla Saad", phone: phones.older, email: "layla@example.com", notice: 1, minutesAgo: 3 });
-  return { ...h, owner, device, asOwner, asOperator, rana, omar, older, phones };
+  return { ...h, owner, device, operator, asOwner, asOperator, rana, omar, older, phones };
 }
 
 const pageOf = (response: LightMyRequestResponse): MembersPage => {
@@ -67,9 +67,9 @@ describe("the Members page", () => {
     // The search it answers, as trimmed, so the page knows which request a result is for.
     expect(pageOf(await app.asOwner({ query: "  rana ", page: 1 })).query).toBe("rana");
     expect(page.items).toEqual([
-      { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
-      { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, joinedAt: expect.any(String) as string },
-      { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, joinedAt: expect.any(String) as string },
+      { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
+      { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
+      { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
     ]);
   });
 
@@ -125,6 +125,40 @@ describe("the Members page", () => {
       { actor_type: "owner", changes: { page: 1, searched: true } },
     ]);
     expect(JSON.stringify(rows)).not.toMatch(/rana|omar|khoury/i);
+  });
+
+  it("marks a disputed number for the owner and the operator, and lets only the café's owner confirm it", async () => {
+    const app = await membersApp();
+    // As a second signup with Rana's number leaves her card (customer-pages.ts; stamping.integration.test.ts).
+    await context.admin.query("UPDATE app.cards SET phone_disputed_at = now() WHERE id = $1", [app.rana]);
+    const disputed = (page: MembersPage) => page.items.map((item) => [item.cardId, item.phoneDisputedAt === null] as const);
+    const marked = [[app.rana, false], [app.omar, true], [app.older, true]];
+    expect(disputed(pageOf(await app.asOwner({ page: 1 })))).toEqual(marked);
+    expect(disputed(pageOf(await app.asOperator(app.owner.cafeId, { page: 1 })))).toEqual(marked);
+
+    const clear = (cardId: string, headers: Record<string, string>) => app.app.inject({ method: "POST", url: `/api/members/${cardId}/phone-dispute/clear`, headers, payload: {} });
+    // Not a device, not the operator (an owner route does not take their cookie), not another café's owner.
+    expect((await clear(app.rana, withBearer(app.device.accessToken))).statusCode).toBe(403);
+    expect((await clear(app.rana, { cookie: `__Host-cl_operator=${app.operator}` })).statusCode).toBe(401);
+    const other = await signUp(app.app);
+    const theirs = await clear(app.rana, withCookie(other.session));
+    expect(theirs.statusCode).toBe(404);
+    expect(theirs.json()).toMatchObject({ code: "NOT_FOUND" });
+    expect((await clear(randomUUID(), withCookie(app.owner.session))).statusCode).toBe(404);
+    expect((await clear("not-an-id", withCookie(app.owner.session))).statusCode).toBe(400);
+    expect(disputed(pageOf(await app.asOwner({ page: 1 })))).toEqual(marked);
+
+    // The owner: once changes it, again (or for a card that is not disputed) changes nothing and answers the same.
+    for (const cardId of [app.rana, app.rana, app.omar]) {
+      const cleared = await clear(cardId, withCookie(app.owner.session));
+      expect(cleared.statusCode).toBe(204);
+      expect(cleared.body).toBe("");
+    }
+    expect(disputed(pageOf(await app.asOwner({ page: 1 }))).every(([, clear]) => clear)).toBe(true);
+    const { rows } = await context.admin.query("SELECT actor_type, actor_id, entity_type, entity_id, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.phone_dispute_cleared'", [app.owner.cafeId]);
+    expect(rows).toEqual([{ actor_type: "owner", actor_id: app.owner.ownerId, entity_type: "card", entity_id: app.rana, changes: {} }]);
+    const { rows: elsewhere } = await context.admin.query("SELECT 1 FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.phone_dispute_cleared'", [other.cafeId]);
+    expect(elsewhere).toEqual([]);
   });
 
   it("refuses a counter device, keeps other cafés' members out, and refuses a bad page or query", async () => {

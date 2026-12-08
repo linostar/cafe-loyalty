@@ -16,6 +16,8 @@ export interface MembersRoutesOptions {
 }
 
 const idParams = z.object({ id: z.uuid("Use a café from the list.") });
+const cardNotFound = () => new ApiError("NOT_FOUND", apiText("This member's card does not exist. Reload the page to see the current list."));
+const cardParams = z.object({ id: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
 
 /** `text` as an ILIKE pattern matching it anywhere, its own %, _ and \ matched as themselves. */
 const containing = (text: string): string => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -50,6 +52,7 @@ export async function loadMembers(
       "cards.email",
       "cards.stamps",
       "cards.created_at",
+      "cards.phone_disputed_at",
       "customers.phone_ciphertext",
       "customers.phone_key_id",
       shared.as("contact_shared"),
@@ -68,6 +71,7 @@ export async function loadMembers(
       email: row.contact_shared ? row.email : null,
       contactShared: row.contact_shared,
       stamps: row.stamps,
+      phoneDisputedAt: row.phone_disputed_at?.toISOString() ?? null,
       joinedAt: row.created_at.toISOString(),
     })),
     total: Number(total),
@@ -79,7 +83,7 @@ export async function loadMembers(
 
 /**
  * The Members page: the café's cards with their holders' names, numbers and emails, for the owner (`POST /members`) and
- * the operator (`POST /admin/cafes/:id/members`), never a device. POST, so what is searched stays out of addresses.
+ * the operator (`POST /admin/cafes/:id/members`), never a device. Both see which numbers are disputed; only the owner clears one. POST, so what is searched stays out of addresses.
  */
 export function membersRoutes(app: FastifyInstance, options: MembersRoutesOptions, done: (error?: Error) => void): void {
   const { db, secrets } = options;
@@ -88,6 +92,32 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
     const owner = ownerOf(request);
     const body = parseInput(membersRequestSchema, request.body);
     return withCafe(db, owner.cafeId, (trx) => loadMembers(trx, secrets, body, { cafeId: owner.cafeId, actorType: "owner", actorId: owner.ownerId }));
+  });
+
+  /**
+   * The owner confirms that a card's holder owns its number, which a later signup with the same number put in doubt
+   * (customer-pages.ts): the card is stamped by number again. Only the owner, who knows the customer, never the
+   * operator or a device; only a card of the owner's own café is found (row-level security). Sent again, or for a card
+   * that is not disputed, it changes nothing and answers the same. A new signup with the number disputes it again.
+   */
+  app.post("/members/:id/phone-dispute/clear", { config: { access: "owner" } }, async (request, reply) => {
+    const owner = ownerOf(request);
+    const { id } = parseInput(cardParams, request.params);
+    const changed = await withCafe(db, owner.cafeId, async (trx) => {
+      const cleared = await trx.updateTable("cards").set({ phone_disputed_at: null }).where("id", "=", id).where("phone_disputed_at", "is not", null).executeTakeFirst();
+      if (cleared.numUpdatedRows === 0n) {
+        if ((await trx.selectFrom("cards").select("id").where("id", "=", id).executeTakeFirst()) === undefined) {
+          throw cardNotFound();
+        }
+        return false;
+      }
+      await audit(trx, { cafeId: owner.cafeId, actorType: "owner", actorId: owner.ownerId, action: "card.phone_dispute_cleared", entityType: "card", entityId: id });
+      return true;
+    });
+    if (changed) {
+      request.log.info({ cafeId: owner.cafeId, ownerId: owner.ownerId }, "card phone dispute cleared");
+    }
+    return reply.code(204).send();
   });
 
   app.post("/admin/cafes/:id/members", { config: { access: "operator" } }, async (request) => {
