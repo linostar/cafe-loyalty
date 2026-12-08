@@ -163,6 +163,11 @@ docker exec "$NAME-postgres" dropdb -U postgres --force cafe_loyalty
 vps "docker exec -i \$(docker ps -q --filter label=com.docker.compose.project=$NAME-production --filter label=com.docker.compose.service=postgres) \
   pg_restore -U postgres --create --exit-on-error -d postgres </root/$name/database.dump"
 check "the recovered database has its cafés" "$(sql 'SELECT count(*) FROM app.cafes')" 2
+# The recovery's next step: the release's migrations on the restored database, before anything starts on it (here
+# they find nothing to apply; on an older backup they add what it lacks, such as the email ciphertext columns).
+check "the recovery's migrate step runs on the restored database" "$(node "$REPO_DIR/packages/db/dist/migrate-cli.js" >/dev/null 2>&1 && echo migrated)" migrated
+check "and it has this release's columns" \
+  "$(sql "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'cards' AND column_name = 'email_ciphertext'")" 1
 check "the app role still sees none without a café" "$(sql 'SET ROLE cl_app; SELECT count(*) FROM app.cafes')" 0
 check "the app role may still connect, and nobody else" \
   "$(sql "SELECT has_database_privilege('cafe_loyalty_app', 'cafe_loyalty', 'CONNECT'), has_database_privilege('public', 'cafe_loyalty', 'CONNECT')")" "t|f"
