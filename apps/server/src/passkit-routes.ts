@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { sql, type Kysely } from "kysely";
 import { APPLE_PASS_LAYOUT_VERSION, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
 import { hashToken } from "./credentials.js";
+import { logRefusal } from "./http-errors.js";
 import { signCardQr, type CustomerSecrets } from "./customer-crypto.js";
 import { RateLimiter, clientKey } from "./rate-limit.js";
 
@@ -75,6 +76,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
     const params = request.params as Required<PassParams>;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     const pushToken = (request.body as { pushToken?: unknown } | null | undefined)?.pushToken;
@@ -109,6 +111,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
     const params = request.params as Required<PassParams>;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     await withCafe(db, pass.cafe_id, (trx) =>
@@ -165,6 +168,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
     const params = request.params as PassParams;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     const since = Date.parse(request.headers["if-modified-since"] ?? "");
