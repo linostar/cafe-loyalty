@@ -36,8 +36,17 @@ export const memberSchema = z.object({
 
 /**
  * The owner's confirmation that a disputed number is its card holder's: `POST /api/members/:id/phone-dispute/clear`,
- * with the card's id and an empty body, answers 204 (also when the card was not disputed).
- *
+ * with the card's id, answers 204 (also when the card is no longer disputed). It names the dispute the owner saw, as
+ * the members list gave it (`phoneDisputedAt`), and clears only that one: a card disputed again since (another signup
+ * with the number, which a page loaded earlier does not show) answers CONFLICT and keeps its mark. A page from before
+ * this field sends none and is refused, so it cannot clear a dispute it never showed.
+ */
+export const phoneDisputeClearSchema = z.object({
+  phoneDisputedAt: z.iso.datetime({ offset: false, error: apiText("Reload the page, then confirm the number again.") }),
+});
+export type PhoneDisputeClear = z.output<typeof phoneDisputeClearSchema>;
+
+/**
  * A page of members, newest first, with how many match in all, and the search it answers (as trimmed, "" for none): the
  * page pages on only while what it shows answers what it last asked.
  */

@@ -1,5 +1,5 @@
 import { withCafe, type AuditActorType, type Database } from "@cafe-loyalty/db";
-import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, ownerEmailSchema, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
+import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, ownerEmailSchema, phoneDisputeClearSchema, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
 import type { FastifyInstance } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
@@ -18,6 +18,15 @@ export interface MembersRoutesOptions {
 const idParams = z.object({ id: z.uuid("Use a café from the list.") });
 const cardNotFound = () => new ApiError("NOT_FOUND", apiText("This member's card does not exist. Reload the page to see the current list."));
 const cardParams = z.object({ id: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
+
+/**
+ * A card's dispute as the members list names it and the clear route matches it: its time cut to the millisecond and
+ * written as ISO 8601 UTC, both by the database. The column keeps microseconds, which a JSON date does not, so a value
+ * read into a Date and sent back would not equal the column; cut in SQL on both sides, the two always agree.
+ */
+const DISPUTED_AT = sql<string | null>`to_char(date_trunc('milliseconds', cards.phone_disputed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+const disputedAgain = () =>
+  new ApiError("CONFLICT", apiText("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's."));
 
 /** `text` as an ILIKE pattern matching it anywhere, its own %, _ and \ matched as themselves. */
 const containing = (text: string): string => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -59,7 +68,7 @@ export async function loadMembers(
       "cards.email_key_id",
       "cards.stamps",
       "cards.created_at",
-      "cards.phone_disputed_at",
+      DISPUTED_AT.as("phone_disputed_at"),
       "customers.phone_ciphertext",
       "customers.phone_key_id",
       shared.as("contact_shared"),
@@ -78,7 +87,7 @@ export async function loadMembers(
       email: row.contact_shared ? readCardEmail(secrets, { cafeId: actor.cafeId, cardId: row.id }, row, log) : null,
       contactShared: row.contact_shared,
       stamps: row.stamps,
-      phoneDisputedAt: row.phone_disputed_at?.toISOString() ?? null,
+      phoneDisputedAt: row.phone_disputed_at,
       joinedAt: row.created_at.toISOString(),
     })),
     total: Number(total),
@@ -105,17 +114,31 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
    * The owner confirms that a card's holder owns its number, which a later signup with the same number put in doubt
    * (customer-pages.ts): the dispute is cleared, and the card is stamped by number again once it was scanned by its QR
    * (phone_confirmed_at, stamping.ts). Only the owner, who knows the customer, never the
-   * operator or a device; only a card of the owner's own café is found (row-level security). Sent again, or for a card
-   * that is not disputed, it changes nothing and answers the same. A new signup with the number disputes it again.
+   * operator or a device; only a card of the owner's own café is found (row-level security). The request names the
+   * dispute the owner saw (phoneDisputedAt, as the list gave it) and one UPDATE clears only that one: a card disputed
+   * again since, which a page loaded earlier (another tab) does not show, answers CONFLICT and keeps its mark, with no
+   * audit entry. Sent again, or for a card that is not disputed, it changes nothing and answers the same. A new signup
+   * with the number disputes it again.
    */
   app.post("/members/:id/phone-dispute/clear", { config: { access: "owner" } }, async (request, reply) => {
     const owner = ownerOf(request);
     const { id } = parseInput(cardParams, request.params);
+    const body = parseInput(phoneDisputeClearSchema, request.body);
     const changed = await withCafe(db, owner.cafeId, async (trx) => {
-      const cleared = await trx.updateTable("cards").set({ phone_disputed_at: null }).where("id", "=", id).where("phone_disputed_at", "is not", null).executeTakeFirst();
+      const cleared = await trx
+        .updateTable("cards")
+        .set({ phone_disputed_at: null })
+        .where("id", "=", id)
+        // Compared as the text the list sent, with no cast: a value PostgreSQL cannot read as a time matches nothing.
+        .where(sql<boolean>`${DISPUTED_AT} = ${body.phoneDisputedAt}`)
+        .executeTakeFirst();
       if (cleared.numUpdatedRows === 0n) {
-        if ((await trx.selectFrom("cards").select("id").where("id", "=", id).executeTakeFirst()) === undefined) {
+        const card = await trx.selectFrom("cards").select("phone_disputed_at").where("id", "=", id).executeTakeFirst();
+        if (card === undefined) {
           throw cardNotFound();
+        }
+        if (card.phone_disputed_at !== null) {
+          throw disputedAgain();
         }
         return false;
       }
