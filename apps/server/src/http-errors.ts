@@ -35,30 +35,39 @@ const FRAMEWORK_ERRORS: Readonly<Partial<Record<number, { code: ErrorCode; messa
 const REFUSED_STATUSES = new Set([401, 403, 429]);
 
 /**
+ * The log record of a refused request (401, 403, 429): its status, the error code when there is one, the method, the
+ * route's pattern (never the raw address, which can carry a secret, a serial number or a device identifier) and the
+ * caller's ids when a session or device token named one. Never a token, a header, a body or a message. handleError
+ * writes it for an ApiError; a route that answers a refusal itself (PassKit's empty 401, the pilot form's 403) calls it.
+ */
+export function logRefusal(request: FastifyRequest, status: number, code?: ErrorCode): void {
+  // The request decorators exist only inside the API plugin (access.ts), hence the optional reads.
+  const { owner, operator, device } = request as Partial<Pick<FastifyRequest, "owner" | "operator" | "device">>;
+  request.log.info(
+    {
+      ...(code === undefined ? {} : { code }),
+      status,
+      method: request.method,
+      route: request.routeOptions.url,
+      ...(owner ? { cafeId: owner.cafeId, ownerId: owner.ownerId } : {}),
+      ...(operator ? { operatorId: operator.operatorId } : {}),
+      ...(device ? { cafeId: device.cafeId, deviceId: device.deviceId } : {}),
+    },
+    "request refused",
+  );
+}
+
+/**
  * Sends every error as the shared envelope (AC 28). Client errors are not logged with their message, which can
  * quote the request body (a JSON parse error does); server errors are logged in full, redacted, and sent as INTERNAL.
- * A refused request (401, 403, 429) is logged with its error code and status, the route's pattern (never the raw address, which
- * can carry a secret) and the caller's ids when a session or device token named one.
+ * A refused request (401, 403, 429) is logged by logRefusal.
  */
 export function handleError(error: FastifyError | ApiError, request: FastifyRequest, reply: FastifyReply): FastifyReply {
   if (error instanceof ApiError) {
     if (error.status >= 500) {
       request.log.error({ err: error }, "request failed");
     } else if (REFUSED_STATUSES.has(error.status)) {
-      // The request decorators exist only inside the API plugin (access.ts), hence the optional reads.
-      const { owner, operator, device } = request as Partial<Pick<FastifyRequest, "owner" | "operator" | "device">>;
-      request.log.info(
-        {
-          code: error.code,
-          status: error.status,
-          method: request.method,
-          route: request.routeOptions.url,
-          ...(owner ? { cafeId: owner.cafeId, ownerId: owner.ownerId } : {}),
-          ...(operator ? { operatorId: operator.operatorId } : {}),
-          ...(device ? { cafeId: device.cafeId, deviceId: device.deviceId } : {}),
-        },
-        "request refused",
-      );
+      logRefusal(request, error.status, error.code);
     }
     return reply.code(error.status).send(error.toEnvelope());
   }
