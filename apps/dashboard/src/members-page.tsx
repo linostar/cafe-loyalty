@@ -1,6 +1,6 @@
 import { membersPageSchema, plural, type Member } from "@cafe-loyalty/shared";
 import { useRef, useState, type ReactNode } from "react";
-import { apiRequest, noContent } from "./api.js";
+import { apiRequest, isStale, noContent } from "./api.js";
 import { ConfirmButton, Field, FormError, Notice, useSubmit } from "./forms.js";
 import { dateFormat, useLang, useT } from "./i18n.js";
 import { PageStatus, useApiData } from "./session.js";
@@ -109,7 +109,8 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
   const [state, setPage, retry] = useApiData(endpoint, membersPageSchema, reload, request);
   const confirmNumber = (member: Member, path: string) => {
     setConfirmedOn(null);
-    void submit(() => apiRequest("POST", path, noContent)).then((result) => {
+    // The dispute the owner sees and confirms, by its time as the list gave it: the server clears that one only.
+    void submit(() => apiRequest("POST", path, noContent, { phoneDisputedAt: member.phoneDisputedAt })).then((result) => {
       if (result.ok) {
         // At once, in the page shown: the mark the owner confirmed goes. A newer one (someone signed up with the number
         // again while the answer was on its way, and a search showed it) is another dispute, and stays.
@@ -119,6 +120,10 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
         }));
         setReload((count) => count + 1);
         setConfirmedOn(request);
+      } else if (isStale(result.error)) {
+        // The number was disputed again since this list was loaded (the message says so), or the card is gone: the
+        // list is loaded again, so the owner sees the newer mark and confirms it knowingly.
+        setReload((count) => count + 1);
       }
     });
   };

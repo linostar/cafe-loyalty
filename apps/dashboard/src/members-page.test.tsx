@@ -108,7 +108,8 @@ describe("MembersPage", () => {
     // It says what is true for every card: a card never scanned still needs its QR once (PHONE_NOT_CONFIRMED).
     expect(await screen.findByText("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.")).toBeInTheDocument();
     const [path, init] = fetch.mock.calls[1] ?? [];
-    expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}/phone-dispute/clear`, method: "POST", body: "{}" });
+    // It names the dispute that was confirmed, as the list gave it.
+    expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}/phone-dispute/clear`, method: "POST", body: JSON.stringify({ phoneDisputedAt: "2026-11-20T09:00:00.000Z" }) });
     // The mark and its button go at once; the members are then loaded again, and still show none.
     expect(screen.queryByText(/^Number disputed since /)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
@@ -224,6 +225,36 @@ describe("MembersPage", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByText(/^Number disputed since /)).toBeNull();
     expect(screen.getByText("Test Member")).toBeInTheDocument();
+  });
+
+  it("says when the number was disputed again since the list was loaded, and loads the list again to show it", async () => {
+    // Another tab cleared the dispute this page shows, and someone signed up with the number again: the server has a newer one.
+    let asked = false;
+    const named: unknown[] = [];
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith("/clear")) {
+        asked = true;
+        named.push(JSON.parse(init?.body as string));
+        return Promise.resolve(new Response(JSON.stringify({ code: "CONFLICT", message: "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.", retryable: false }), { status: 409, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(respond({ items: [{ ...shared, phoneDisputedAt: asked ? "2026-11-25T09:00:00.000Z" : "2026-11-20T09:00:00.000Z" }], total: 1, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm the number of Test Member" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.");
+    // The newer dispute is shown, with its button, and nothing says the number is confirmed.
+    expect(await screen.findByText(/^Number disputed since .*25/)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "Confirm the number of Test Member" })).toBeInTheDocument();
+    expect(screen.queryByText(/The number is confirmed/)).toBeNull();
+    // Confirmed again, it names the newer dispute.
+    fireEvent.click(screen.getByRole("button", { name: "Confirm the number of Test Member" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
+    await waitFor(() => {
+      expect(named).toEqual([{ phoneDisputedAt: "2026-11-20T09:00:00.000Z" }, { phoneDisputedAt: "2026-11-25T09:00:00.000Z" }]);
+    });
   });
 
   it("shows the operator a disputed number with no way to confirm it", async () => {
