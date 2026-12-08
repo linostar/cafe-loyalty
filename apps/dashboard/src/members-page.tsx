@@ -34,15 +34,16 @@ const AR = {
   "Number disputed since {date}": "الرقم متنازع عليه منذ {date}",
   "A number is disputed when someone else signed up here with the same number. The counter then refuses stamps by number for that card; its QR code still works.":
     "يصبح الرقم متنازعاً عليه عندما يسجّل شخص آخر هنا بالرقم نفسه. عندها يرفض الكاونتر الأختام بالرقم لتلك البطاقة، ويبقى رمز QR الخاص بها يعمل.",
-  "Confirm a number only when you know that the card's holder owns it: stamps by number then work again for that card.":
-    "أكّد الرقم فقط إذا كنت تعرف أن صاحب البطاقة هو صاحب الرقم: عندها تعود الأختام بالرقم إلى العمل لتلك البطاقة.",
+  "Confirm a number only when you know that the card's holder owns it: the dispute is then cleared. The counter takes the number again once that card has been scanned by its QR code at least once.":
+    "أكّد الرقم فقط إذا كنت تعرف أن صاحب البطاقة هو صاحب الرقم: عندها يُزال النزاع. ويقبل الكاونتر الرقم من جديد بعد أن تُمسح تلك البطاقة برمز QR الخاص بها مرة واحدة على الأقل.",
   "Confirm the number": "تأكيد الرقم",
   "Confirm the number of {name}": "تأكيد الرقم للعضو {name}",
   "Yes, it is their number": "نعم، هذا رقمه",
   "Yes, it is their number: {name}": "نعم، هذا رقمه: {name}",
   "Confirm the number of the member who joined on {date}": "تأكيد الرقم للعضو الذي انضم في {date}",
   "Yes, it is their number: the member who joined on {date}": "نعم، هذا رقمه: العضو الذي انضم في {date}",
-  "The number is confirmed. Stamps by number work again for this card.": "تم تأكيد الرقم. عادت الأختام بالرقم إلى العمل لهذه البطاقة.",
+  "The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.":
+    "تم تأكيد الرقم وأُزيل النزاع عنه. إذا لم تُمسح هذه البطاقة في الكاونتر من قبل، فامسح رمز QR الخاص بها مرة واحدة: بعدها تعمل الأختام بالرقم.",
 } as const;
 
 /** The id of the text that says what confirming a disputed number does, read with each of its buttons. */
@@ -102,13 +103,21 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
   const [typed, setTyped] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const [request, setRequest] = useState<{ query: string; page: number }>({ query: "", page: 1 });
-  const [state, setPage, retry] = useApiData(endpoint, membersPageSchema, 0, request);
+  // Counts the numbers confirmed: the members are then loaded again, so a search or page that was already on its way,
+  // and read the mark before it was cleared, is dropped (useApiData) and never puts the mark back.
+  const [reload, setReload] = useState(0);
+  const [state, setPage, retry] = useApiData(endpoint, membersPageSchema, reload, request);
   const confirmNumber = (member: Member, path: string) => {
     setConfirmedOn(null);
     void submit(() => apiRequest("POST", path, noContent)).then((result) => {
       if (result.ok) {
-        // The page shown stays as it is, but for this member's mark: no second view of the members is asked for.
-        setPage((current) => ({ ...current, items: current.items.map((item) => (item.cardId === member.cardId ? { ...item, phoneDisputedAt: null } : item)) }));
+        // At once, in the page shown: the mark the owner confirmed goes. A newer one (someone signed up with the number
+        // again while the answer was on its way, and a search showed it) is another dispute, and stays.
+        setPage((current) => ({
+          ...current,
+          items: current.items.map((item) => (item.cardId === member.cardId && item.phoneDisputedAt === member.phoneDisputedAt ? { ...item, phoneDisputedAt: null } : item)),
+        }));
+        setReload((count) => count + 1);
         setConfirmedOn(request);
       }
     });
@@ -140,11 +149,11 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
       <>
         <p aria-live="polite">{plural(lang, FOUND, total)}</p>
         <FormError message={error} />
-        <Notice>{confirmedOn === request ? t("The number is confirmed. Stamps by number work again for this card.") : null}</Notice>
+        <Notice>{confirmedOn === request ? t("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.") : null}</Notice>
         {items.some((member) => member.phoneDisputedAt !== null) ? (
           <p id={DISPUTE_HINT} className="page-intro">
             {t("A number is disputed when someone else signed up here with the same number. The counter then refuses stamps by number for that card; its QR code still works.")}
-            {clearDisputePath === undefined ? null : ` ${t("Confirm a number only when you know that the card's holder owns it: stamps by number then work again for that card.")}`}
+            {clearDisputePath === undefined ? null : ` ${t("Confirm a number only when you know that the card's holder owns it: the dispute is then cleared. The counter takes the number again once that card has been scanned by its QR code at least once.")}`}
           </p>
         ) : null}
         {items.length === 0 ? (
