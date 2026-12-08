@@ -10,6 +10,8 @@ import {
   formatPairingCode,
   normalizePairingCode,
   loyaltyProgramSchema,
+  orderTypeCreateSchema,
+  orderTypeSchema,
   orderTypeUpdateSchema,
   pairRequestSchema,
   staffCreateSchema,
@@ -104,6 +106,17 @@ describe("names", () => {
     expect(cafeUpdateSchema.safeParse({ name: " \n\u200B " }).success).toBe(false);
     expect(staffCreateSchema.parse({ name: "Rana\nHaddad", pin: "482915" }).name).toBe("Rana Haddad");
     expect(loyaltyProgramSchema.parse({ stampsRequired: 8, rewardNameAr: "قهوة\nمجانية", rewardNameEn: "Free\ncoffee" })).toMatchObject({ rewardNameAr: "قهوة مجانية", rewardNameEn: "Free coffee" });
+  });
+});
+
+describe("names in responses", () => {
+  it("are read as stored, so a name saved before the clean-up never makes a client refuse the response", () => {
+    // What singleLine would empty, or change: valid as stored data, not as a new write.
+    const stored = { nameAr: "", nameEn: "\u200B", priceCents: 250, costCents: 70, stampsEarned: 1, active: true };
+    expect(orderTypeSchema.parse({ id: "0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d", ...stored }).nameEn).toBe("\u200B");
+    expect(orderTypeCreateSchema.safeParse(stored).success).toBe(false);
+    expect(deviceCatalogSchema.parse({ catalogVersion: 3, orderTypes: [], program: { stampsRequired: 8, rewardNameAr: "", rewardNameEn: "Free\ncoffee" } }).program?.rewardNameEn).toBe("Free\ncoffee");
+    expect(loyaltyProgramSchema.safeParse({ stampsRequired: 8, rewardNameAr: "", rewardNameEn: "\u200B" }).success).toBe(false);
   });
 });
 

@@ -152,7 +152,7 @@ describe("error envelope", () => {
     await app?.inject({ method: "GET", url: "/gone" });
     const refused = lines.filter((entry) => entry.includes('"request refused"')).map((entry) => JSON.parse(entry) as Record<string, unknown>);
     expect(refused).toHaveLength(1);
-    expect(refused[0]).toMatchObject({ code: "FORBIDDEN", method: "GET", route: "/c/:secret" });
+    expect(refused[0]).toMatchObject({ code: "FORBIDDEN", status: 403, method: "GET", route: "/c/:secret" });
     expect(lines.join("")).not.toContain("AbCdEfGhIjKlMnOpQrStUv");
     expect(lines.join("")).not.toContain("Only the café owner");
   });
@@ -160,6 +160,8 @@ describe("error envelope", () => {
   it("refuses to register a route that does not say what guards it", () => {
     capturingApp();
     expect(() => app?.get("/unguarded", () => ({}))).toThrow(/must declare config\.protectedBy/);
+    // `config.access` is enforced under /api only (registerAccessControl): here nothing would check it.
+    expect(() => app?.get("/private", { config: { access: "owner" } }, () => ({}))).toThrow(/must declare config\.protectedBy/);
   });
 
   it("gives a client two minutes to send a request, so a slow body cannot hold a connection for good", () => {

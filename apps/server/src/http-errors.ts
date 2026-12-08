@@ -37,7 +37,7 @@ const REFUSED_STATUSES = new Set([401, 403, 429]);
 /**
  * Sends every error as the shared envelope (AC 28). Client errors are not logged with their message, which can
  * quote the request body (a JSON parse error does); server errors are logged in full, redacted, and sent as INTERNAL.
- * A refused request (401, 403, 429) is logged with its error code, the route's pattern (never the raw address, which
+ * A refused request (401, 403, 429) is logged with its error code and status, the route's pattern (never the raw address, which
  * can carry a secret) and the caller's ids when a session or device token named one.
  */
 export function handleError(error: FastifyError | ApiError, request: FastifyRequest, reply: FastifyReply): FastifyReply {
@@ -50,6 +50,7 @@ export function handleError(error: FastifyError | ApiError, request: FastifyRequ
       request.log.info(
         {
           code: error.code,
+          status: error.status,
           method: request.method,
           route: request.routeOptions.url,
           ...(owner ? { cafeId: owner.cafeId, ownerId: owner.ownerId } : {}),

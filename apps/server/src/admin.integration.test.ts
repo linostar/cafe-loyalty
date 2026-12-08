@@ -100,6 +100,10 @@ describe("operator accounts (AC 39)", () => {
     }
     expect((await login(app.password, "198.51.100.250")).statusCode).toBe(429);
     expect((await login(app.password, "198.51.100.200")).statusCode).toBe(200);
+    // The mark belongs to the password it was earned with: one that create-operator replaced (in another process,
+    // which cannot reach this server's memory) has none, so the cap applies to that address again.
+    const replaced = await setOperatorPassword(context.testDb.migrator.db, app.email);
+    expect((await login(replaced.password, "198.51.100.200")).statusCode).toBe(429);
   });
 
   it("lose every session and the old password when create-operator runs again", async () => {

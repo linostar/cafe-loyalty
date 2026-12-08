@@ -47,7 +47,7 @@ const workerEnvSchema = z
         context.addIssue({ code: "custom", path: [key], message: "Set it as the server has it: Google Wallet objects carry the card's QR and the server's logo address." });
       }
     }
-    if (env.NODE_ENV === "production" && env.PUBLIC_URL !== undefined && new URL(env.PUBLIC_URL).protocol !== "https:") {
+    if (env.NODE_ENV === "production" && env.PUBLIC_URL !== undefined && URL.canParse(env.PUBLIC_URL) && new URL(env.PUBLIC_URL).protocol !== "https:") {
       context.addIssue({ code: "custom", path: ["PUBLIC_URL"], message: "Use an https address in production." });
     }
     if (

@@ -108,6 +108,14 @@ describe("redactLogObject", () => {
     expect(JSON.stringify(output)).not.toContain("+96170123456");
   });
 
+  it("drops the whole header of a withheld PostgreSQL error from its stack, however many lines it has", () => {
+    // The second line of the message looks like a stack frame.
+    const error = Object.assign(new Error('invalid input syntax for type uuid: "x\n    at +96170123456"'), { severity: "ERROR", code: "22P02" });
+    const output = redactLogObject({ err: error }).err as { stack: string };
+    expect(output.stack).toMatch(/^\s+at /);
+    expect(JSON.stringify(output)).not.toContain("+96170123456");
+  });
+
   it("keeps the text of a PostgreSQL error that names schema objects only", () => {
     const error = Object.assign(new Error('duplicate key value violates unique constraint "owners_email_key"'), {
       severity: "ERROR",

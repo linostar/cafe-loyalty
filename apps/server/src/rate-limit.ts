@@ -44,6 +44,15 @@ export class RateLimiter {
     return window.count > this.limit ? Math.max(1, Math.ceil((window.resetAt - now) / 1000)) : 0;
   }
 
+  /**
+   * Starts `key`'s window again from now, with one attempt counted: for a mark that must last from its latest
+   * renewal (a limiter of 1 whose key is "set" while its window lives), which hit() alone does not extend.
+   */
+  restart(key: string): void {
+    this.windows.delete(key);
+    this.hit(key);
+  }
+
   /** Takes back one attempt counted for `key` in its current window (for an attempt that turned out not to count). */
   refund(key: string): void {
     const window = this.windows.get(key);

@@ -43,6 +43,8 @@ export interface OwnerAuthOptions {
 const inviteExpired = () => new ApiError("LINK_EXPIRED", apiText("This invite link has expired or was already used. Ask for a new invite."));
 const resetExpired = () =>
   new ApiError("LINK_EXPIRED", apiText("This password reset link has expired, was already used, or was replaced by a newer one. Use the newest email's link, or request a new one."));
+/** The key of an address an account signed in from, bound to the password it used (its time of change). */
+export const knownKey = (accountId: string, passwordChangedAt: Date, client: string) => `${accountId} ${passwordChangedAt.toISOString()} ${client}`;
 /** An audit entry about the owner's own account. */
 const auditOwner = (trx: Transaction<Database>, cafeId: string, ownerId: string, action: string, actorType: AuditActorType = "owner") =>
   audit(trx, { cafeId, actorType, actorId: actorType === "owner" ? ownerId : null, action, entityType: "owner", entityId: ownerId });
@@ -143,9 +145,11 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
     // an owner's email cannot lock them out from one place; the looser per-account cap bounds distributed guessing.
     loginFailuresPerAccountAndIp: new RateLimiter(10, 15 * MINUTE * 1000),
     loginFailuresPerAccount: new RateLimiter(100, HOUR * 1000),
-    // Addresses an account signed up or signed in from in the last 30 days (a key is "known" while its one hit lasts). The
-    // per-account cap does not apply to them, so failures sent from elsewhere cannot keep the owner out of the place
-    // they usually sign in from; the per-address limits above still do apply.
+    // Addresses an account signed up or signed in from in the last 30 days (a key is "known" while its window lasts;
+    // each sign-in restarts it). The per-account cap does not apply to them, so failures sent from elsewhere cannot
+    // keep the owner out of the place they usually sign in from; the per-address limits above still do apply. A key
+    // names the account, its password's time of change and the address, so a mark earned with a password that was
+    // changed since (in any process) is never found again.
     loginKnownAccountAndIp: new RateLimiter(1, 30 * DAY * 1000),
     resetRequestPerIp: new RateLimiter(5, HOUR * 1000),
     // No longer than a link lives: while an email's budget is used up, its newest link (only the newest works) still
@@ -229,7 +233,7 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
       throw rateLimited(reply, conflictsWait);
     }
     const passwordHash = await hashPassword(body.password);
-    let created: { token: string; session: OwnerSession };
+    let created: { token: string; session: OwnerSession; passwordChangedAt: Date };
     try {
       created = await withCafe(db, invite.cafe_id, async (trx) => {
         const claimed = await trx
@@ -245,21 +249,26 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
         const owner = await trx
           .insertInto("owners")
           .values({ cafe_id: invite.cafe_id, email: body.email, password_hash: passwordHash })
-          .returning("id")
+          .returning(["id", "password_changed_at"])
           .executeTakeFirstOrThrow();
         await auditOwner(trx, invite.cafe_id, owner.id, "owner.signed_up");
         const token = await startSession(trx, invite.cafe_id, owner.id);
-        return { token, session: await loadSession(trx, owner.id) };
+        return { token, session: await loadSession(trx, owner.id), passwordChangedAt: owner.password_changed_at };
       });
     } catch (error) {
       // The transaction rolled back, so the invite is still unused.
       if (isUniqueViolation(error, "owners_email_key")) {
-        limits.signupConflictsPerInvite.hit(invite.id);
+        // Counted before answering: of requests that passed the check above together, only those within the budget
+        // learn that the email has an account.
+        const overBudget = limits.signupConflictsPerInvite.hit(invite.id);
+        if (overBudget > 0) {
+          throw rateLimited(reply, overBudget);
+        }
         throw new ApiError("CONFLICT", apiText("This email already has an account. Sign in instead, or use another email."));
       }
       throw error;
     }
-    limits.loginKnownAccountAndIp.hit(`${body.email} ${clientKey(request.ip)}`);
+    limits.loginKnownAccountAndIp.restart(knownKey(created.session.owner.id, created.passwordChangedAt, clientKey(request.ip)));
     request.log.info({ cafeId: invite.cafe_id, ownerId: created.session.owner.id }, "owner signed up");
     return reply.code(201).header("set-cookie", sessionCookie(created.token, SESSION_ABSOLUTE_TIMEOUT_SECONDS)).send(created.session);
   });
@@ -269,7 +278,10 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
     enforce(limits.loginPerIp, client, reply);
     const body = parseInput(loginRequestSchema, request.body);
     const accountAndClient = `${body.email} ${client}`;
-    const known = limits.loginKnownAccountAndIp.check(accountAndClient) > 0;
+    const owner = await withLookup(db, { ownerEmail: body.email }, (trx) =>
+      trx.selectFrom("owners").select(["id", "cafe_id", "password_hash", "password_changed_at"]).where("email", "=", body.email).executeTakeFirst(),
+    );
+    const known = owner !== undefined && limits.loginKnownAccountAndIp.check(knownKey(owner.id, owner.password_changed_at, client)) > 0;
     const wait = Math.max(limits.loginFailuresPerAccountAndIp.check(accountAndClient), known ? 0 : limits.loginFailuresPerAccount.check(body.email));
     if (wait > 0) {
       // A refused attempt is not counted, so it cannot push the account's overall cap.
@@ -279,9 +291,6 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
     // parallel requests all pass the check above.
     limits.loginFailuresPerAccountAndIp.hit(accountAndClient);
     limits.loginFailuresPerAccount.hit(body.email);
-    const owner = await withLookup(db, { ownerEmail: body.email }, (trx) =>
-      trx.selectFrom("owners").select(["id", "cafe_id", "password_hash"]).where("email", "=", body.email).executeTakeFirst(),
-    );
     const valid = await verifyPassword(owner?.password_hash, body.password);
     if (owner === undefined || !valid) {
       request.log.info({ cafeId: owner?.cafe_id ?? null }, "owner sign-in failed");
@@ -289,9 +298,6 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
     }
     limits.loginFailuresPerAccountAndIp.refund(accountAndClient);
     limits.loginFailuresPerAccount.refund(body.email);
-    if (!known) {
-      limits.loginKnownAccountAndIp.hit(accountAndClient);
-    }
     const created = await withCafe(db, owner.cafe_id, async (trx) => {
       // The hash was checked outside this transaction. Locking the owner row and comparing again orders this
       // sign-in against a concurrent password change or reset, so no session made with the old password outlives it.
@@ -303,6 +309,8 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
       await auditOwner(trx, owner.cafe_id, owner.id, "owner.signed_in");
       return { token, session: await loadSession(trx, owner.id) };
     });
+    // Only now, after the locked comparison: a sign-in that lost to a password change or reset earns no mark.
+    limits.loginKnownAccountAndIp.restart(knownKey(owner.id, owner.password_changed_at, client));
     request.log.info({ cafeId: owner.cafe_id, ownerId: owner.id }, "owner signed in");
     return reply.header("set-cookie", sessionCookie(created.token, SESSION_ABSOLUTE_TIMEOUT_SECONDS)).send(created.session);
   });
@@ -348,8 +356,6 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
       }
       await setPassword(trx, owner.cafeId, owner.ownerId, passwordHash, "owner.password_changed");
     });
-    // The addresses the old password signed in from are no longer known ones.
-    limits.loginKnownAccountAndIp.clearWhere((key) => key.startsWith(`${current.email} `));
     request.log.info({ cafeId: owner.cafeId, ownerId: owner.ownerId }, "owner password changed");
     notifyPasswordChanged(current.email, owner.cafeId, owner.ownerId, request.log);
     return reply.code(204).header("set-cookie", clearedSessionCookie).send();
@@ -407,8 +413,6 @@ export function ownerAuthRoutes(app: FastifyInstance, options: OwnerAuthOptions,
     // Whoever reset the password controls the email, so failed sign-ins counted against the account no longer apply.
     limits.loginFailuresPerAccount.clearWhere((key) => key === email);
     limits.loginFailuresPerAccountAndIp.clearWhere((key) => key.startsWith(`${email} `));
-    // Nor do the addresses the old password signed in from stay known.
-    limits.loginKnownAccountAndIp.clearWhere((key) => key.startsWith(`${email} `));
     request.log.info({ cafeId: reset.cafe_id, ownerId: reset.owner_id }, "owner password reset");
     notifyPasswordChanged(email, reset.cafe_id, reset.owner_id, request.log);
     return reply.code(204).send();
