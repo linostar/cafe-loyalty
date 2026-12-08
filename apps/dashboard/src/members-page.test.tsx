@@ -83,28 +83,40 @@ describe("MembersPage", () => {
   });
 
   it("marks a disputed number, and the owner's page confirms it after asking, at the card's own address", async () => {
-    const disputed = { ...shared, phoneDisputedAt: "2026-11-20T09:00:00.000Z" };
-    const fetch = vi.fn((path: string, init?: RequestInit) =>
-      Promise.resolve(path.endsWith("/clear") ? new Response(null, { status: 204 }) : respond({ items: [disputed, older], total: 2, query: "", page: (JSON.parse(init?.body as string) as { page: number }).page, pageSize: MEMBERS_PAGE_SIZE })),
-    );
+    // The mark is on the member until the clear was answered, as on the server.
+    let cleared = false;
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith("/clear")) {
+        cleared = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      const disputed = { ...shared, phoneDisputedAt: cleared ? null : "2026-11-20T09:00:00.000Z" };
+      return Promise.resolve(respond({ items: [disputed, older], total: 2, query: "", page: (JSON.parse(init?.body as string) as { page: number }).page, pageSize: MEMBERS_PAGE_SIZE }));
+    });
     vi.stubGlobal("fetch", fetch);
     render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
     const row = (await screen.findByText("Test Member")).closest("tr") ?? document.body;
     expect(within(row).getByText(/^Number disputed since /)).toBeInTheDocument();
     // What confirming means is read with the button, and nothing is sent before the second step.
     const ask = within(row).getByRole("button", { name: "Confirm the number of Test Member" });
-    expect(ask).toHaveAccessibleDescription(/Confirm a number only when you know that the card's holder owns it/);
+    expect(ask).toHaveAccessibleDescription(/Confirm a number only when you know that the card's holder owns it: the dispute is then cleared\. The counter takes the number again once that card has been scanned by its QR code at least once\./);
+    expect(document.body).not.toHaveTextContent(/work again/);
     expect(screen.getAllByRole("button", { name: /^Confirm the number/ })).toHaveLength(1);
     fireEvent.click(ask);
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(within(row).getByRole("button", { name: "Yes, it is their number: Test Member" }));
-    expect(await screen.findByText("The number is confirmed. Stamps by number work again for this card.")).toBeInTheDocument();
+    // It says what is true for every card: a card never scanned still needs its QR once (PHONE_NOT_CONFIRMED).
+    expect(await screen.findByText("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.")).toBeInTheDocument();
     const [path, init] = fetch.mock.calls[1] ?? [];
     expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}/phone-dispute/clear`, method: "POST", body: "{}" });
-    // The mark and its button go, with no second request for the members.
+    // The mark and its button go at once; the members are then loaded again, and still show none.
     expect(screen.queryByText(/^Number disputed since /)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+    expect(sent(fetch as unknown as ReturnType<typeof stubMembers>, 2)).toEqual({ path: "/api/members", method: "POST", body: { query: "", page: 1 } });
+    expect(screen.queryByText(/^Number disputed since /)).toBeNull();
     expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
   });
 
@@ -121,11 +133,97 @@ describe("MembersPage", () => {
     expect(new Set(asks.map((button) => button.getAttribute("aria-label"))).size).toBe(2);
     fireEvent.click(asks[0] ?? document.body);
     fireEvent.click(screen.getByRole("button", { name: /^Yes, it is their number: the member who joined on / }));
-    const notice = "The number is confirmed. Stamps by number work again for this card.";
+    const notice = "The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.";
     expect(await screen.findByText(notice)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "other" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("keeps a newer dispute that a search showed while the confirmation of the older one was on its way", async () => {
+    let answerClear: (response: Response) => void = () => undefined;
+    let answerReload: () => void = () => undefined;
+    let lists = 0;
+    const disputedAt = (at: string) => ({ items: [{ ...shared, phoneDisputedAt: at }], total: 1, pageSize: MEMBERS_PAGE_SIZE });
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith("/clear")) {
+        return new Promise<Response>((resolve) => {
+          answerClear = resolve;
+        });
+      }
+      const body = JSON.parse(init?.body as string) as { query?: string; page: number };
+      // Someone signed up with the number again after the clear reached the server: every later answer has the new mark.
+      const response = respond({ ...disputedAt(body.query === "again" ? "2026-11-25T09:00:00.000Z" : "2026-11-20T09:00:00.000Z"), query: body.query ?? "", page: body.page });
+      lists += 1;
+      if (lists < 3) {
+        return Promise.resolve(response);
+      }
+      // The third list is the reload after the clear: held, so what the page shows before it answers is the page's own doing.
+      return new Promise<Response>((resolve) => {
+        answerReload = () => {
+          resolve(response);
+        };
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm the number of Test Member" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText(/^Number disputed since .*25/)).toBeInTheDocument();
+    answerClear(new Response(null, { status: 204 }));
+    // The reload is asked for in the render that follows the clear's answer, so the page has applied that answer by now;
+    // the reload itself has not answered. The newer mark is still there: the clear was for the older one.
+    await waitFor(() => {
+      expect(lists).toBe(3);
+    });
+    expect(screen.getByText(/^Number disputed since .*25/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm the number of Test Member" })).toBeInTheDocument();
+    // And after the reload answers.
+    answerReload();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByText(/^Number disputed since .*25/)).toBeInTheDocument();
+  });
+
+  it("drops a search that read the mark before it was cleared and answers after, and asks again", async () => {
+    let cleared = false;
+    let answerStale: () => void = () => undefined;
+    const answer = (query: string, at: string | null) => respond({ items: [{ ...shared, phoneDisputedAt: at }], total: 1, query, page: 1, pageSize: MEMBERS_PAGE_SIZE });
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith("/clear")) {
+        cleared = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      const query = (JSON.parse(init?.body as string) as { query?: string }).query ?? "";
+      if (query === "stale" && !cleared) {
+        // Read on the server before the clear, answered after it.
+        return new Promise<Response>((resolve) => {
+          answerStale = () => {
+            resolve(answer(query, "2026-11-20T09:00:00.000Z"));
+          };
+        });
+      }
+      return Promise.resolve(answer(query, cleared ? null : "2026-11-20T09:00:00.000Z"));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
+    const ask = await screen.findByRole("button", { name: "Confirm the number of Test Member" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "stale" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(ask);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
+    // The search is asked again after the clear (its first request no longer counts), and answers without the mark.
+    await waitFor(() => {
+      expect(fetch.mock.calls.filter(([path, init]) => !path.endsWith("/clear") && (init?.body as string).includes("stale"))).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/^Number disputed since /)).toBeNull();
+    });
+    answerStale();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText(/^Number disputed since /)).toBeNull();
+    expect(screen.getByText("Test Member")).toBeInTheDocument();
   });
 
   it("shows the operator a disputed number with no way to confirm it", async () => {

@@ -103,7 +103,8 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
 
   /**
    * The owner confirms that a card's holder owns its number, which a later signup with the same number put in doubt
-   * (customer-pages.ts): the card is stamped by number again. Only the owner, who knows the customer, never the
+   * (customer-pages.ts): the dispute is cleared, and the card is stamped by number again once it was scanned by its QR
+   * (phone_confirmed_at, stamping.ts). Only the owner, who knows the customer, never the
    * operator or a device; only a card of the owner's own café is found (row-level security). Sent again, or for a card
    * that is not disputed, it changes nothing and answers the same. A new signup with the number disputes it again.
    */
