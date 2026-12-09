@@ -44,8 +44,8 @@ export async function findStampMask(db: Kysely<Database>, hash: Buffer): Promise
  * root (the public domain; immutable, the address changing with the image) and under `/api` (the dashboard, whose own
  * domain only forwards `/api`; `config` then declares its public access).
  */
-export function registerLogoFiles(app: FastifyInstance, db: Kysely<Database>, options: { config?: { access: "public" }; immutable: boolean }): void {
-  app.get("/logos/:file", { ...(options.config === undefined ? {} : { config: options.config }) }, async (request, reply) => {
+export function registerLogoFiles(app: FastifyInstance, db: Kysely<Database>, options: { config: { access: "public" } | { protectedBy: "public" }; immutable: boolean }): void {
+  app.get("/logos/:file", { config: options.config }, async (request, reply) => {
     const params = fileParams.safeParse(request.params);
     const hash = params.success ? Buffer.from(params.data.file.slice(0, 64), "hex") : undefined;
     const stamp = params.success && params.data.file.endsWith("-stamp.png");

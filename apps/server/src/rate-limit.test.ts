@@ -20,6 +20,25 @@ describe("RateLimiter", () => {
     expect(limiter.check("a")).toBe(1);
   });
 
+  it("restarts a key's window from now, which a hit alone does not", () => {
+    let now = 0;
+    const mark = new RateLimiter(1, 30_000, () => now);
+    mark.hit("a");
+    now = 29_000;
+    mark.hit("a");
+    now = 31_000;
+    // The window began at the first hit, so it is over.
+    expect(mark.check("a")).toBe(0);
+    mark.restart("a");
+    now = 60_000;
+    mark.restart("a");
+    now = 89_000;
+    // 30 seconds from the latest restart, not from the first.
+    expect(mark.check("a")).toBe(1);
+    now = 90_000;
+    expect(mark.check("a")).toBe(0);
+  });
+
   it("refunds an attempt within its window", () => {
     const limiter = new RateLimiter(1, 1_000, () => 0);
     limiter.hit("a");

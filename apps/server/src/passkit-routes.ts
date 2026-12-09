@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { sql, type Kysely } from "kysely";
 import { APPLE_PASS_LAYOUT_VERSION, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
 import { hashToken } from "./credentials.js";
+import { logRefusal } from "./http-errors.js";
 import { signCardQr, type CustomerSecrets } from "./customer-crypto.js";
 import { RateLimiter, clientKey } from "./rate-limit.js";
 
@@ -71,10 +72,11 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
   const registrationPath = "/v1/devices/:deviceLibraryIdentifier/registrations/:passTypeIdentifier/:serialNumber";
 
   /** Registers a device for a pass's updates: 201 when new, 200 when it was registered already (its token updated). */
-  app.post(registrationPath, async (request, reply) => {
+  app.post(registrationPath, { config: { protectedBy: "pass-token" } }, async (request, reply) => {
     const params = request.params as Required<PassParams>;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     const pushToken = (request.body as { pushToken?: unknown } | null | undefined)?.pushToken;
@@ -105,10 +107,11 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
   });
 
   /** Ends a device's registration for a pass. */
-  app.delete(registrationPath, async (request, reply) => {
+  app.delete(registrationPath, { config: { protectedBy: "pass-token" } }, async (request, reply) => {
     const params = request.params as Required<PassParams>;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     await withCafe(db, pass.cafe_id, (trx) =>
@@ -125,7 +128,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
    * ahead of the database's transaction counter (one given out before a restore from a dump, which restarts it) lists
    * every pass, so no device waits for the counter to catch up.
    */
-  app.get("/v1/devices/:deviceLibraryIdentifier/registrations/:passTypeIdentifier", async (request, reply) => {
+  app.get("/v1/devices/:deviceLibraryIdentifier/registrations/:passTypeIdentifier", { config: { protectedBy: "pass-token" } }, async (request, reply) => {
     const { deviceLibraryIdentifier, passTypeIdentifier } = request.params as { deviceLibraryIdentifier: string; passTypeIdentifier: string };
     const { passesUpdatedSince } = request.query as { passesUpdatedSince?: string };
     if (!DEVICE_LIBRARY_ID.test(deviceLibraryIdentifier) || (passesUpdatedSince !== undefined && !isTag(passesUpdatedSince))) {
@@ -161,10 +164,11 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
    * The latest version of a pass: 304 when it has not changed since If-Modified-Since and was built on the current
    * layout. A pass of an earlier epoch than its card's is voided (the card moved to another phone, AC 8).
    */
-  app.get("/v1/passes/:passTypeIdentifier/:serialNumber", async (request, reply) => {
+  app.get("/v1/passes/:passTypeIdentifier/:serialNumber", { config: { protectedBy: "pass-token" } }, async (request, reply) => {
     const params = request.params as PassParams;
     const pass = await authorizedPass(request, params);
     if (pass === undefined) {
+      logRefusal(request, 401);
       return reply.code(401).send();
     }
     const since = Date.parse(request.headers["if-modified-since"] ?? "");
@@ -228,7 +232,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
   });
 
   /** Wallet's reports of problems with this service. Logged (a few per address per hour), never answered with an error. */
-  app.post("/v1/log", { bodyLimit: 16 * 1024 }, async (request, reply) => {
+  app.post("/v1/log", { config: { protectedBy: "public" }, bodyLimit: 16 * 1024 }, async (request, reply) => {
     const logs = (request.body as { logs?: unknown } | null | undefined)?.logs;
     if (logsPerIp.hit(clientKey(request.ip)) === 0) {
       const messages = Array.isArray(logs) ? logs.filter((entry): entry is string => typeof entry === "string").slice(0, 10).map((entry) => entry.slice(0, 500)) : [];

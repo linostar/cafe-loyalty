@@ -27,14 +27,57 @@ const SENSITIVE_SUBSTRINGS = [
   "credential",
   "pepper",
   "privatekey",
+  // PostgreSQL errors: the failing internal query's text.
+  "internalquery",
 ];
 
 /**
  * A key is also sensitive when one of its words (split on case changes and separators) is one of these.
  * They are matched as whole words because as substrings they occur inside harmless keys ("mapping", "footprint").
- * `detail` covers PostgreSQL errors, whose detail text repeats the conflicting values.
+ * `detail` covers PostgreSQL errors, whose detail text repeats the conflicting values, and `where` their context,
+ * which can quote a bind parameter's value.
  */
-const SENSITIVE_WORDS = new Set(["pin", "otp", "jwt", "detail"]);
+const SENSITIVE_WORDS = new Set(["pin", "otp", "jwt", "detail", "where"]);
+
+/**
+ * The fields of a PostgreSQL error (pg's DatabaseError) that are logged: they name the error and schema objects,
+ * never a row's values. Every other field (detail, hint, where, internalQuery, ...) is dropped.
+ */
+const DATABASE_ERROR_FIELDS = ["code", "severity", "schema", "table", "column", "dataType", "constraint", "routine"];
+
+/** A PostgreSQL error as the pg driver raises it: a 5-character SQLSTATE and a severity. */
+function isDatabaseError(error: Error): error is Error & { code: string } {
+  const { code, severity } = error as { code?: unknown; severity?: unknown };
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && typeof severity === "string";
+}
+
+/** An error's stack after its header ("name: message"), which can run over several lines when the message does. */
+function stackFrames(error: Error): string {
+  const stack = error.stack ?? "";
+  const header = stack.indexOf(error.message);
+  return header === -1 ? stack : stack.slice(header + error.message.length);
+}
+
+function serializeDatabaseError(error: Error & { code: string }): Record<string, unknown> {
+  // Class 22 (data exception) quotes the value it refused ('invalid input syntax for type uuid: "..."'); the text of
+  // the other classes names schema objects only. The stack starts with the message, so only its frames are kept.
+  const withheld = error.code.startsWith("22");
+  const serialized: Record<string, unknown> = {
+    type: error.constructor.name,
+    message: withheld ? `PostgreSQL error ${error.code} (its text is withheld: it can quote a value)` : error.message,
+    stack: stackFrames(error)
+      .split("\n")
+      .filter((line) => /^\s+at /.test(line))
+      .join("\n"),
+  };
+  for (const field of DATABASE_ERROR_FIELDS) {
+    const value = (error as unknown as Record<string, unknown>)[field];
+    if (typeof value === "string") {
+      serialized[field] = value;
+    }
+  }
+  return serialized;
+}
 
 const MAX_DEPTH = 10;
 
@@ -50,7 +93,7 @@ export function isSensitiveKey(key: string): boolean {
 /**
  * Returns a copy of a log record with every sensitive key's value replaced by `LOG_REDACT_CENSOR`,
  * at any depth and inside arrays. Errors are serialized here (type, message, stack, own fields, cause)
- * so their extra fields are redacted too. Instances of other classes are passed through untouched for
+ * so their extra fields are redacted too; a PostgreSQL error keeps only fields that cannot hold a row's values. Instances of other classes are passed through untouched for
  * pino's serializers (for example Fastify's request and reply), which must not emit sensitive fields.
  * Use as pino's `formatters.log`.
  */
@@ -98,6 +141,9 @@ function redactEntries(record: Record<string, unknown>, depth: number, seen: Wea
 }
 
 function serializeError(error: Error, depth: number, seen: WeakSet<object>): Record<string, unknown> {
+  if (isDatabaseError(error)) {
+    return serializeDatabaseError(error);
+  }
   const serialized: Record<string, unknown> = {
     type: error.constructor.name,
     message: error.message,

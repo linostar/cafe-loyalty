@@ -89,7 +89,7 @@ release_commits() {
 
 # Copies release $1's dashboard and counter builds out of image $2 into web/releases/$1, unless they are there.
 extract_web() {
-  local target=$dir/web/releases/$1 partial=$dir/web/releases/.$1.partial container
+  local target=$dir/web/releases/$1 partial=$dir/web/releases/.$1.partial container odd
   [[ -d $target ]] && return 0
   install -d -m 0755 "$dir/web/releases"
   rm -rf "$partial"
@@ -100,6 +100,13 @@ extract_web() {
     fail "cannot copy the web builds out of $2."
   fi
   docker rm "$container" >/dev/null || fail "cannot remove container $container."
+  # Plain files and directories only: Caddy follows a link, and its container also holds every environment's TLS keys,
+  # so a link in a staging release could serve production's. No setuid, setgid or writable-by-others modes either.
+  if ! odd=$(find "$partial" ! -type f ! -type d -print -quit) || [[ -n $odd ]]; then
+    rm -rf "$partial"
+    fail "the web builds of $2 hold a link or a special file (or could not be read); a release holds plain files only."
+  fi
+  chmod -R u=rwX,go=rX "$partial" || fail "cannot set the modes of $partial."
   mv "$partial" "$target" || fail "cannot move $partial into place."
 }
 

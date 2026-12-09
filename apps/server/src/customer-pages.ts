@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
-import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName } from "@cafe-loyalty/shared";
+import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName, singleLine } from "@cafe-loyalty/shared";
 import { ICON_PNG_PATH, LOGO_SVG_PATH } from "@cafe-loyalty/ui";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
@@ -151,7 +151,9 @@ export function recoveryEmail(to: string, link: string): EmailMessage {
 }
 
 /** Sent to a card's old recovery email when it is changed or removed, with the undo link; never names the new address. */
-export function emailChangedNotice(to: string, cafeName: string, link: string): EmailMessage {
+export function emailChangedNotice(to: string, storedCafeName: string, link: string): EmailMessage {
+  // A name saved before names were kept on one line can still hold a line break, which would start a line of its own here.
+  const cafeName = singleLine(storedCafeName);
   return {
     to,
     subject: "Your loyalty card's recovery email was changed / تم تغيير بريد استعادة بطاقة الولاء",
@@ -331,6 +333,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     const lang = langOf(request);
     if (error instanceof PageError) {
+      // The message key and the route's pattern only: the address carries the card's secret or a token.
+      request.log.info({ status: error.status, key: error.key, method: request.method, route: request.routeOptions.url }, "customer page request refused");
       if (error.status === 429) {
         void reply.header("retry-after", String((Number(error.values.minutes) || 1) * 60));
       }
@@ -348,7 +352,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** The customer pages' fonts (named in their stylesheet) and logo (their favicon and footer): public, no secrets. */
-  app.get(`${FONT_PATH}:file`, async (request, reply) => {
+  app.get(`${FONT_PATH}:file`, { config: { protectedBy: "public" } }, async (request, reply) => {
     const { file } = request.params as { file: string };
     const bytes = FONT_BYTES.get(file);
     if (bytes === undefined) {
@@ -361,28 +365,28 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       .send(bytes);
   });
 
-  app.get(LOGO_PATH, async (_request, reply) => reply.code(200).header("content-type", "image/svg+xml").header("cache-control", ASSET_CACHE).send(LOGO_SVG));
+  app.get(LOGO_PATH, { config: { protectedBy: "public" } }, async (_request, reply) => reply.code(200).header("content-type", "image/svg+xml").header("cache-control", ASSET_CACHE).send(LOGO_SVG));
   /** The home-screen icon (the pages' apple-touch-icon): iOS takes no SVG there. */
-  app.get(ICON_PATH, async (_request, reply) => reply.code(200).header("content-type", "image/png").header("cache-control", ASSET_CACHE).send(ICON_PNG));
+  app.get(ICON_PATH, { config: { protectedBy: "public" } }, async (_request, reply) => reply.code(200).header("content-type", "image/png").header("cache-control", ASSET_CACHE).send(ICON_PNG));
 
   /**
    * The "Card deleted" page again, for its language switch: deleting answers its form directly, and this page says only
    * what that answer said, about no card in particular.
    */
-  app.get("/deleted", async (request, reply) => {
+  app.get("/deleted", { config: { protectedBy: "public" } }, async (request, reply) => {
     const lang = langOf(request);
     return sendPage(reply, 200, deletedView(lang, otherLang("/deleted", lang)));
   });
 
   // Bare or truncated paths get a page in the visitor's language rather than the API's JSON 404.
   for (const bare of ["/join", "/c", "/r", "/u"]) {
-    app.get(bare, () => {
+    app.get(bare, { config: { protectedBy: "public" } }, () => {
       throw new PageError(404, "notFound");
     });
   }
 
   /** The café's signup page, opened from its counter QR (AC 4). */
-  app.get("/join/:code", async (request, reply) => {
+  app.get("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
     const { code } = request.params as { code: string };
     const lang = langOf(request);
     const cafe = await cafeByJoinCode(code);
@@ -399,7 +403,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * one. Either way the reply is the same redirect to a fresh card, after the same minimum time, and never shows an
    * existing card.
    */
-  app.post("/join/:code", async (request, reply) => {
+  app.post("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
     const started = Date.now();
     const { code } = request.params as { code: string };
     const lang = langOf(request);
@@ -500,7 +504,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** The web card (AC 7, 10): the signed QR, the stamps, and a link to the card's own settings. */
-  app.get("/c/:secret", async (request, reply) => {
+  app.get("/c/:secret", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -516,7 +520,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * The card's settings (AC 8, 9): recovery email, offers and deletion, whose forms post to the card's paths below and
    * come back here. Reached by the card's own secret, like the card and those forms.
    */
-  app.get("/c/:secret/settings", async (request, reply) => {
+  app.get("/c/:secret/settings", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -594,7 +598,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * The card as an Apple Wallet pass (AC 10), for this epoch of the card: the first download records the pass, and
    * later ones give the same pass (same serial number and token) with the current stamps.
    */
-  app.get("/c/:secret/apple-pass", async (request, reply) => {
+  app.get("/c/:secret/apple-pass", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { apple } = options;
     if (apple === undefined) {
       throw new PageError(404, "notFound");
@@ -652,7 +656,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * write, so the worker keeps the object current whether or not the customer saves it first (AC 12), then sends the
    * browser to Google's save page.
    */
-  app.get("/c/:secret/google-pass", async (request, reply) => {
+  app.get("/c/:secret/google-pass", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { google } = options;
     if (google === undefined) {
       throw new PageError(404, "notFound");
@@ -697,7 +701,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   // Cafés' own logos, by hash (the Google class and the web card show them).
-  registerLogoFiles(app, db, { immutable: true });
+  registerLogoFiles(app, db, { config: { protectedBy: "public" }, immutable: true });
 
   /**
    * A picture of a card's stamps, Google's hero image on the pass (stampPicturePath): public, built only from what the
@@ -755,12 +759,12 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     }
     return reply.code(200).header("content-type", "image/png").header("cache-control", "public, max-age=31536000, immutable").send(png);
   };
-  app.get("/stamps/v3/:file", stampPictureRoute(3));
-  app.get("/stamps/v2/:file", stampPictureRoute(2));
-  app.get("/stamps/:file", stampPictureRoute(1));
+  app.get("/stamps/v3/:file", { config: { protectedBy: "public" } }, stampPictureRoute(3));
+  app.get("/stamps/v2/:file", { config: { protectedBy: "public" } }, stampPictureRoute(2));
+  app.get("/stamps/:file", { config: { protectedBy: "public" } }, stampPictureRoute(1));
 
   /** The Google class logo, fetched by Google (public, no secrets). */
-  app.get("/wallet/logo.png", async (_request, reply) => {
+  app.get("/wallet/logo.png", { config: { protectedBy: "public" } }, async (_request, reply) => {
     if (options.google === undefined) {
       throw new PageError(404, "notFound");
     }
@@ -768,7 +772,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Sets or removes the card's recovery email (AC 8). */
-  app.post("/c/:secret/email", async (request, reply) => {
+  app.post("/c/:secret/email", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -832,7 +836,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Opts in to or out of offers, recording when (AC 4), and updates the card's passes. */
-  app.post("/c/:secret/offers", async (request, reply) => {
+  app.post("/c/:secret/offers", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -906,7 +910,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return feedbackView(lang, { path, cafeName: found.cafe.name, reviewUrl: found.cafe.google_review_url, state, message, error, otherLangHref: otherLang(path, lang) });
   };
 
-  app.get(`${FEEDBACK_PATH}:token`, async (request, reply) => {
+  app.get(`${FEEDBACK_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     const found = await feedbackRequest(token);
@@ -918,7 +922,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Sends the customer's private message to the café's inbox, once per request (AC 37). */
-  app.post(`${FEEDBACK_PATH}:token`, async (request, reply) => {
+  app.post(`${FEEDBACK_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.feedbackPerIp, clientKey(request.ip));
@@ -957,7 +961,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Deletes the card, and the phone number with it if no café has another card for it (AC 9). */
-  app.post("/c/:secret/delete", async (request, reply) => {
+  app.post("/c/:secret/delete", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const started = Date.now();
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
@@ -975,7 +979,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return recoverView(lang, sent, error, otherLang("/recover", lang), email);
   }
 
-  app.get("/recover", async (request, reply) => sendPage(reply, 200, recoverPage(langOf(request), false)));
+  app.get("/recover", { config: { protectedBy: "public" } }, async (request, reply) => sendPage(reply, 200, recoverPage(langOf(request), false)));
 
   async function sendRecovery(email: string, log: FastifyBaseLogger): Promise<void> {
     const lookup = emailLookup(secrets, email);
@@ -1012,7 +1016,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * Starts a recovery. The reply is the same whether or not a card uses the email, and it is sent before any lookup
    * (AC 8, like AC 16 for owners); the lookup and the email run afterwards.
    */
-  app.post("/recover", async (request, reply) => {
+  app.post("/recover", { config: { protectedBy: "public" } }, async (request, reply) => {
     const lang = langOf(request);
     enforce(limits.recoverPerIp, clientKey(request.ip));
     const typed = formOf(request).email ?? "";
@@ -1043,7 +1047,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   }
 
   /** The recovery link opens a page with buttons, so a mail scanner fetching the link cannot use it up. */
-  app.get("/r/:token", async (request, reply) => {
+  app.get("/r/:token", { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     if (!(await liveRecovery(token))) {
@@ -1060,7 +1064,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * passes and registrations, and any phone number left without a card (AC 9). All in one transaction across the
    * customer's cafés.
    */
-  app.post("/r/:token", async (request, reply) => {
+  app.post("/r/:token", { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.restorePerIp, clientKey(request.ip));
@@ -1175,7 +1179,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   }
 
   /** Asks for the old address, so a mail scanner fetching the link cannot use it. */
-  app.get(`${EMAIL_UNDO_PATH}:token`, async (request, reply) => {
+  app.get(`${EMAIL_UNDO_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     await undoToken(token);
@@ -1187,7 +1191,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * Puts the card's old recovery email back, given that address, unless the card already uses it: like a restore, a
    * new epoch and web link, so whoever changed the email (and any recovery they ran with it) loses the card.
    */
-  app.post(`${EMAIL_UNDO_PATH}:token`, async (request, reply) => {
+  app.post(`${EMAIL_UNDO_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.emailUndoPerIp, clientKey(request.ip));

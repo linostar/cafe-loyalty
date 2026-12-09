@@ -199,6 +199,13 @@ describe("PassKit web service (AC 11)", () => {
     expect((await post(registrationUrl("device-1", pass.serial, "pass.other.test"), auth(pass.token))).statusCode).toBe(401);
     expect((await latest(app, { serial: pass.serial, token: other.token })).statusCode).toBe(401);
     expect((await app.app.inject({ method: "DELETE", url: registrationUrl("device-1", pass.serial), headers: auth(other.token) })).statusCode).toBe(401);
+    // Each refusal is logged with its status and the route's pattern: never the serial number, the device or a token.
+    const refused = app.logs.filter((line) => line.includes('"request refused"'));
+    expect(refused).toHaveLength(6);
+    expect(JSON.parse(refused[0] ?? "{}")).toMatchObject({ status: 401, method: "POST", route: "/passkit/v1/devices/:deviceLibraryIdentifier/registrations/:passTypeIdentifier/:serialNumber" });
+    for (const secret of [pass.serial, other.serial, pass.token, other.token, "device-1"]) {
+      expect(refused.join("")).not.toContain(secret);
+    }
     expect(await registrations(pass.serial)).toEqual([]);
   });
 

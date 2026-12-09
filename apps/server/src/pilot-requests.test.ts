@@ -103,10 +103,15 @@ describe("POST /pilot-request", () => {
   });
 
   it("takes posts only from the landing page", async () => {
-    const { post, mailer, background } = await pilotApp();
+    const { post, mailer, background, logs } = await pilotApp();
     for (const origin of [null, "null", "https://evil.example.test", "http://landing.example.test"]) {
       expect((await post(FORM, origin)).statusCode, String(origin)).toBe(403);
     }
+    // Each refusal is logged, with its status and route only.
+    const refused = logs.filter((line) => line.includes('"request refused"'));
+    expect(refused).toHaveLength(4);
+    expect(JSON.parse(refused[0] ?? "{}")).toMatchObject({ status: 403, method: "POST", route: "/pilot-request" });
+    expect(refused.join("")).not.toContain("evil.example.test");
     await background.drain();
     expect(mailer.sent).toEqual([]);
   });

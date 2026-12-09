@@ -80,6 +80,30 @@ describe("operator accounts (AC 39)", () => {
     expect(loggedOut.statusCode).toBe(204);
     expect(String(loggedOut.headers["set-cookie"])).toContain("__Host-cl_operator=; ");
     expect((await app.asOperator("GET", "/api/admin/session")).statusCode).toBe(401);
+    // Each of these is kept, with where it came from; the unknown email's failure is no operator's, so it is not.
+    // The failure is written after its response (so its timing tells nothing), so the rows are compared sorted.
+    await app.background.drain();
+    const { rows } = await context.admin.query<{ action: string; client: string }>(
+      "SELECT action, client FROM app.operator_events WHERE operator_id = (SELECT id FROM app.operators WHERE email = $1) ORDER BY id",
+      [app.email],
+    );
+    expect(rows.map((row) => row.action).sort()).toEqual(["operator.sign_in_failed", "operator.signed_in", "operator.signed_in", "operator.signed_out"]);
+    expect(new Set(rows.map((row) => row.client))).toEqual(new Set(["127.0.0.1"]));
+  });
+
+  it("keep the per-account cap off an address they signed in from, so failures from elsewhere cannot lock them out", async () => {
+    const app = await adminApp();
+    const login = (password: string, remoteAddress: string) => app.app.inject({ method: "POST", url: "/api/admin/login", payload: { email: app.email, password }, remoteAddress });
+    expect((await login(app.password, "198.51.100.200")).statusCode).toBe(200);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      await login("not the password", `198.51.100.${String(10 + Math.floor(attempt / 5))}`);
+    }
+    expect((await login(app.password, "198.51.100.250")).statusCode).toBe(429);
+    expect((await login(app.password, "198.51.100.200")).statusCode).toBe(200);
+    // The mark belongs to the password it was earned with: one that create-operator replaced (in another process,
+    // which cannot reach this server's memory) has none, so the cap applies to that address again.
+    const replaced = await setOperatorPassword(context.testDb.migrator.db, app.email);
+    expect((await login(replaced.password, "198.51.100.200")).statusCode).toBe(429);
   });
 
   it("lose every session and the old password when create-operator runs again", async () => {
@@ -175,6 +199,11 @@ describe("operator accounts (AC 39)", () => {
     expect((await app.app.inject({ method: "GET", url: "/api/admin/session", headers: { cookie: `__Host-cl_operator=${second}` } })).statusCode).toBe(401);
     expect((await app.app.inject({ method: "POST", url: "/api/admin/login", payload: { email: app.email, password: app.password } })).statusCode).toBe(401);
     expect((await app.app.inject({ method: "POST", url: "/api/admin/login", payload: { email: app.email, password: "a brand new password" } })).statusCode).toBe(200);
+    const { rows } = await context.admin.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM app.operator_events WHERE action = 'operator.password_changed' AND operator_id = (SELECT id FROM app.operators WHERE email = $1)",
+      [app.email],
+    );
+    expect(rows).toEqual([{ n: 1 }]);
   });
 
   it("limit password changes per operator", async () => {

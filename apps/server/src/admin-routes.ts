@@ -1,4 +1,4 @@
-import { withCafe, withLookup, withOperator, type Database } from "@cafe-loyalty/db";
+import { withCafe, withLookup, withOperator, type Database, type OperatorEventAction } from "@cafe-loyalty/db";
 import {
   ADMIN_PAYMENTS_SHOWN,
   ApiError,
@@ -18,29 +18,40 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
+import type { BackgroundTasks } from "./background.js";
 import { OPERATOR_SESSION_ABSOLUTE_TIMEOUT_SECONDS, OPERATOR_SESSION_IDLE_TIMEOUT_SECONDS, findOperatorSession, operatorOf } from "./access.js";
 import { refuseCommonPassword } from "./common-passwords.js";
 import { clearedOperatorCookie, hashPassword, hashToken, newToken, operatorSessionCookie, readOperatorCookie, verifyPassword } from "./credentials.js";
 import { audit, now, secondsAgo, secondsFromNow } from "./db-helpers.js";
 import { parseInput, rateLimited } from "./http-errors.js";
 import { insertInvite, inviteLink } from "./invites.js";
+import { knownKey } from "./owner-auth.js";
 import { LOGO_BODY_LIMIT_BYTES, LOGO_UPLOADS_PER_HOUR, processLogo, processStampPicture } from "./logo-image.js";
 import { refuseLogoStampWithoutLogo, setLogo, setPicture, unsetLogo, unsetPicture } from "./logo-routes.js";
 import { RateLimiter, clientKey } from "./rate-limit.js";
 
 export interface AdminRoutesOptions {
   db: Kysely<Database>;
+  background: BackgroundTasks;
   /** Public dashboard address, for owner signup links. */
   dashboardUrl: string;
 }
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const idParams = z.object({ id: z.uuid("Use a café from the list.") });
 const wrongCredentials = () => new ApiError("UNAUTHENTICATED", apiText("The email or password is wrong. Try again, or ask for a new password from create-operator."));
 const cafeNotFound = () => new ApiError("NOT_FOUND", apiText("This café no longer exists. Reload the list."));
 const paymentNotFound = () => new ApiError("NOT_FOUND", apiText("This payment is not in this café's list. Reload the page."));
 const paymentParams = z.object({ id: z.uuid("Use a café from the list."), paymentId: z.uuid(apiText("This payment is not in this café's list. Reload the page.")) });
+
+/**
+ * Appends an operator account event (migration 0043), inside withOperator for that operator. `client` is the caller's
+ * rate-limit key (clientKey), so the trail says from where.
+ */
+const recordEvent = (trx: Transaction<Database>, operatorId: string, action: OperatorEventAction, client: string) =>
+  trx.insertInto("operator_events").values({ operator_id: operatorId, action, client }).execute();
 
 /** Creates a session for the operator (dropping their timed-out ones) and returns its token for the cookie. */
 async function startSession(trx: Transaction<Database>, operatorId: string): Promise<string> {
@@ -143,12 +154,13 @@ const utcDay = (days: number): string => new Date(Date.now() + days * 24 * HOUR 
  * exist; each café is then read and changed in its own withCafe, and every change goes in that café's audit log.
  */
 export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, done: (error?: Error) => void): void {
-  const { db, dashboardUrl } = options;
+  const { db, background, dashboardUrl } = options;
   const limits = {
     loginPerIp: new RateLimiter(20, 15 * MINUTE * 1000),
     // As for owners (owner-auth.ts): failures only, per account and address, with a looser cap per account.
     loginFailuresPerAccountAndIp: new RateLimiter(5, 15 * MINUTE * 1000),
     loginFailuresPerAccount: new RateLimiter(50, HOUR * 1000),
+    loginKnownAccountAndIp: new RateLimiter(1, 30 * DAY * 1000),
     passwordChangePerOperator: new RateLimiter(10, 15 * MINUTE * 1000),
     logoUploadsPerOperator: new RateLimiter(LOGO_UPLOADS_PER_HOUR, HOUR * 1000),
   };
@@ -177,20 +189,36 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     enforce(limits.loginPerIp, client, reply);
     const body = parseInput(loginRequestSchema, request.body);
     const accountAndClient = `${body.email} ${client}`;
-    const wait = Math.max(limits.loginFailuresPerAccountAndIp.check(accountAndClient), limits.loginFailuresPerAccount.check(body.email));
+    const operator = await withLookup(db, { operatorEmail: body.email }, (trx) =>
+      trx.selectFrom("operators").select(["id", "password_hash", "password_changed_at"]).where("email", "=", body.email).executeTakeFirst(),
+    );
+    // The per-account cap does not bind an address this operator signed in from before (owner-auth.ts), so failures
+    // sent from elsewhere cannot keep them out of the admin screen: an operator has no password reset to lift it.
+    // The mark names the password it was earned with, so one replaced since (by create-operator too) has none.
+    const known = operator !== undefined && limits.loginKnownAccountAndIp.check(knownKey(operator.id, operator.password_changed_at, client)) > 0;
+    const wait = Math.max(limits.loginFailuresPerAccountAndIp.check(accountAndClient), known ? 0 : limits.loginFailuresPerAccount.check(body.email));
     if (wait > 0) {
       throw rateLimited(reply, wait);
     }
     // Counted as a failure now and refunded on success, so parallel attempts cannot all pass the check above.
     limits.loginFailuresPerAccountAndIp.hit(accountAndClient);
     limits.loginFailuresPerAccount.hit(body.email);
-    const operator = await withLookup(db, { operatorEmail: body.email }, (trx) =>
-      trx.selectFrom("operators").select(["id", "password_hash"]).where("email", "=", body.email).executeTakeFirst(),
-    );
     // Checked even for an unknown email (against a throwaway hash), so the time taken tells nothing.
     const valid = await verifyPassword(operator?.password_hash, body.password);
     if (operator === undefined || !valid) {
-      request.log.info("operator sign-in failed");
+      request.log.info({ operatorId: operator?.id ?? null }, "operator sign-in failed");
+      // Recorded for an existing operator only, so the limits above bound the rows; an unknown email is in the log only.
+      // After the response, never awaited: the write would otherwise make a known email answer later than an unknown one.
+      if (operator !== undefined) {
+        const log = request.log;
+        background.run("operator-sign-in-failed-event", async () => {
+          try {
+            await withOperator(db, operator.id, (trx) => recordEvent(trx, operator.id, "operator.sign_in_failed", client));
+          } catch (error) {
+            log.error({ err: error, operatorId: operator.id }, "operator sign-in failure was not recorded");
+          }
+        });
+      }
       throw wrongCredentials();
     }
     limits.loginFailuresPerAccountAndIp.refund(accountAndClient);
@@ -201,8 +229,12 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
       if (current?.password_hash !== operator.password_hash) {
         throw wrongCredentials();
       }
+      await recordEvent(trx, operator.id, "operator.signed_in", client);
       return { token: await startSession(trx, operator.id), session: await loadSession(trx, operator.id) };
     });
+    // Only now, after the locked comparison: a sign-in that lost to a password change earns no mark. Renewed each
+    // time, so the 30 days count from the latest sign-in.
+    limits.loginKnownAccountAndIp.restart(knownKey(operator.id, operator.password_changed_at, client));
     request.log.info({ operatorId: operator.id }, "operator signed in");
     return reply.header("set-cookie", operatorSessionCookie(created.token, OPERATOR_SESSION_ABSOLUTE_TIMEOUT_SECONDS)).send(created.session);
   });
@@ -217,7 +249,10 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
     const token = readOperatorCookie(request.headers.cookie);
     const session = token === undefined ? undefined : await findOperatorSession(db, token);
     if (session !== undefined) {
-      await withOperator(db, session.operatorId, (trx) => trx.deleteFrom("operator_sessions").where("operator_id", "=", session.operatorId).execute());
+      await withOperator(db, session.operatorId, async (trx) => {
+        await trx.deleteFrom("operator_sessions").where("operator_id", "=", session.operatorId).execute();
+        await recordEvent(trx, session.operatorId, "operator.signed_out", clientKey(request.ip));
+      });
       request.log.info({ operatorId: session.operatorId }, "operator signed out");
     }
     return reply.code(204).header("set-cookie", clearedOperatorCookie).send();
@@ -225,7 +260,7 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
 
   /**
    * Changes the operator's password (as owners do, owner-auth.ts) and ends every session of theirs, this one
-   * included. Operators belong to no café, so there is no café audit entry; the log has the operator id only.
+   * included. Operators belong to no café, so there is no café audit entry: the change goes in operator_events.
    */
   app.post("/password", { config: { access: "operator" } }, async (request, reply) => {
     const operator = operatorOf(request);
@@ -248,6 +283,7 @@ export function adminRoutes(app: FastifyInstance, options: AdminRoutesOptions, d
       }
       await trx.updateTable("operators").set({ password_hash: passwordHash, password_changed_at: now() }).where("id", "=", operator.operatorId).execute();
       await trx.deleteFrom("operator_sessions").where("operator_id", "=", operator.operatorId).execute();
+      await recordEvent(trx, operator.operatorId, "operator.password_changed", clientKey(request.ip));
     });
     request.log.info({ operatorId: operator.operatorId }, "operator password changed");
     return reply.code(204).header("set-cookie", clearedOperatorCookie).send();
