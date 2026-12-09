@@ -220,7 +220,13 @@ describe("the Members page", () => {
     for (const payload of [{}, { phoneDisputedAt: null }, { phoneDisputedAt: "yesterday" }]) {
       const refused = await clear(payload);
       expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ code: "VALIDATION_FAILED", details: [{ path: "phoneDisputedAt", issue: "Reload the page, then confirm the number again." }] });
+      // The instruction is the message itself, which is all an older page shows.
+      expect(refused.json()).toEqual({
+        code: "VALIDATION_FAILED",
+        message: "Reload the page, then confirm the number again.",
+        retryable: false,
+        details: [{ path: "phoneDisputedAt", issue: "Reload the page, then confirm the number again." }],
+      });
     }
     // A well-formed time that PostgreSQL cannot read (year 0) matches no dispute: a conflict, not a server error.
     expect((await clear({ phoneDisputedAt: "0000-01-01T00:00:00Z" })).statusCode).toBe(409);

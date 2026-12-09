@@ -123,7 +123,14 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
   app.post("/members/:id/phone-dispute/clear", { config: { access: "owner" } }, async (request, reply) => {
     const owner = ownerOf(request);
     const { id } = parseInput(cardParams, request.params);
-    const body = parseInput(phoneDisputeClearSchema, request.body);
+    // Not parseInput: its top-level message ("Some fields are missing…") is all that a page loaded before the request
+    // named a dispute shows, and trying again cannot help that page. The instruction itself is the message.
+    const parsed = phoneDisputeClearSchema.safeParse(request.body);
+    if (!parsed.success) {
+      const reload = apiText("Reload the page, then confirm the number again.");
+      throw new ApiError("VALIDATION_FAILED", reload, [{ path: "phoneDisputedAt", issue: reload }]);
+    }
+    const body = parsed.data;
     const changed = await withCafe(db, owner.cafeId, async (trx) => {
       const cleared = await trx
         .updateTable("cards")
