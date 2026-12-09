@@ -1,10 +1,11 @@
 import { createDatabase, keyringSchema } from "@cafe-loyalty/db";
 import { formatStartupFailure, loadEnv, redactLogObject } from "@cafe-loyalty/shared";
 import { z } from "zod";
-import { encryptCardEmails } from "./card-emails.js";
+import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
 
-// Encrypts the recovery emails that have no ciphertext yet, as the server does at start-up (card-emails.ts): for a
-// database restored from a backup made before emails were encrypted, when the server is not started on it first.
+// Encrypts the recovery emails that have no ciphertext yet, as the server does at start-up (card-emails.ts), and says
+// what is left: to finish what a start-up pass skipped, for a restored older backup, and to prove that no address is
+// without a ciphertext (exit 0) before a release that no longer reads the clear value. Exit 1: run it again.
 const envSchema = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   PHONE_ENCRYPTION_KEYS: keyringSchema,
@@ -34,21 +35,20 @@ const database = createDatabase({
 
 let exitCode = 0;
 try {
-  // The cafés whose run failed, as logged: the command then ends with an error, to be run again.
-  const failures: string[] = [];
-  const encrypted = await encryptCardEmails(
+  const result = await encryptCardEmails(
     database.db,
     { phoneEncryption: { keys: env.PHONE_ENCRYPTION_KEYS } },
     {
       error: (fields, msg) => {
-        failures.push(msg);
         process.stderr.write(line("error", msg, fields));
       },
     },
   );
-  // A count only: never an address.
-  process.stdout.write(`Recovery emails encrypted: ${String(encrypted)}.\n`);
-  exitCode = failures.length > 0 ? 1 : 0;
+  // Counts only: never an address. Exit 0 only when no café failed and no address is left, so a script can trust it.
+  process.stdout.write(
+    `Recovery emails encrypted: ${String(result.encrypted)}. Cafés that failed: ${String(result.failedCafes)}. Addresses still without a ciphertext: ${String(result.remaining)}.\n`,
+  );
+  exitCode = emailEncryptionComplete(result) ? 0 : 1;
 } catch (error) {
   process.stderr.write(line("fatal", "encrypting the recovery emails failed", { err: error }));
   exitCode = 1;

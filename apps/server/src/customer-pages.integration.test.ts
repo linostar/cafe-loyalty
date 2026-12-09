@@ -1257,11 +1257,13 @@ describe("recovery emails at rest (migration 0044)", () => {
     expect(await stored(cardId)).toMatchObject({ email: later, email_ciphertext: null, email_key_id: null });
     // Read from the clear value meanwhile.
     expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).toContain("l•••@example.com");
-    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet, 1)).toBeGreaterThanOrEqual(1);
+    const first = await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet, 1);
+    expect(first.encrypted).toBeGreaterThanOrEqual(1);
+    expect(first).toMatchObject({ failedCafes: 0, remaining: 0 });
     await expectInStep(cardId, later);
     const before = await stored(cardId);
     // A second run finds nothing, and leaves what the first wrote.
-    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toBe(0);
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0 });
     expect((await stored(cardId)).email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
     // Removing an address the old way leaves no ciphertext behind either.
     await context.admin.query("UPDATE app.cards SET email = NULL, email_lookup = NULL WHERE id = $1", [cardId]);
@@ -1277,7 +1279,7 @@ describe("recovery emails at rest (migration 0044)", () => {
     await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, first, emailLookup(TEST_SECRETS, first)]);
     // Another session changes the address and holds the row while the run, which read the first one, waits to write.
     await context.admin.query("BEGIN");
-    let run: Promise<number>;
+    let run: ReturnType<typeof encryptCardEmails>;
     try {
       await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, second, emailLookup(TEST_SECRETS, second)]);
       run = encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
@@ -1292,10 +1294,12 @@ describe("recovery emails at rest (migration 0044)", () => {
     } finally {
       await context.admin.query("COMMIT");
     }
-    await run;
+    // The pass says what it left: the card it skipped, and nothing it could call done.
+    expect(await run).toEqual({ encrypted: 0, failedCafes: 0, remaining: 1 });
     // The run read the first address and wrote nothing once it saw the second: no ciphertext of the first beside it.
     expect(await stored(cardId)).toMatchObject({ email: second, email_ciphertext: null, email_key_id: null });
-    await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+    // A second pass finishes it and reports nothing left.
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 1, failedCafes: 0, remaining: 0 });
     await expectInStep(cardId, second);
   });
 

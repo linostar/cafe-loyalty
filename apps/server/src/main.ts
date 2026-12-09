@@ -2,7 +2,7 @@ import { JOB_STATEMENT_TIMEOUT_MS, createDatabase, createJobQueue, isJobQueueVer
 import { formatStartupFailure } from "@cafe-loyalty/shared";
 import { apiRoutes } from "./api.js";
 import { buildApp } from "./app.js";
-import { encryptCardEmails } from "./card-emails.js";
+import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
 import { BackgroundTasks } from "./background.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
 import { customerPages } from "./customer-pages.js";
@@ -152,9 +152,12 @@ try {
   });
   // Recovery emails stored before they were encrypted (migration 0044), or written since by a previous release.
   background.run("card email encryption", async () => {
-    const encrypted = await encryptCardEmails(database.db, secrets, app.log);
-    if (encrypted > 0) {
-      app.log.info({ encrypted }, "card emails encrypted");
+    // Best effort, and never a reason not to serve: what is left is read from the clear value meanwhile.
+    const result = await encryptCardEmails(database.db, secrets, app.log);
+    if (!emailEncryptionComplete(result)) {
+      app.log.warn(result, "card emails are not all encrypted: the next start or the encrypt-card-emails command takes up the rest");
+    } else if (result.encrypted > 0) {
+      app.log.info(result, "card emails encrypted");
     }
   });
 } catch (error) {
