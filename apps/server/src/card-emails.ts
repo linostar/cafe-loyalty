@@ -17,10 +17,19 @@ export interface EmailEncryptionResult {
   failedCafes: number;
   /** Addresses still without a ciphertext when the pass ended, in the cafés that were counted. */
   remaining: number;
+  /**
+   * Addresses whose ciphertext names a key that is not in the keyring (one removed since, or a restored backup that
+   * used another): they read as no address, and the pass leaves them as they are. Counted by key id, with no
+   * decryption: a ciphertext that fails under a key that is listed (altered data) is not counted here, only logged when read.
+   */
+  unreadable: number;
 }
 
-/** A pass left nothing to do: no café failed and no address is without a ciphertext. Only then is "all encrypted" proven. */
-export const emailEncryptionComplete = (result: EmailEncryptionResult): boolean => result.failedCafes === 0 && result.remaining === 0;
+/**
+ * A pass left nothing to do: no café failed, no address is without a ciphertext and none names a key the keyring
+ * lacks. Only then is "every address is encrypted and readable" proven, for the moment the pass ended.
+ */
+export const emailEncryptionComplete = (result: EmailEncryptionResult): boolean => result.failedCafes === 0 && result.remaining === 0 && result.unreadable === 0;
 
 /**
  * Encrypts the recovery emails that have no ciphertext yet (migration 0044): the addresses stored before this release,
@@ -30,11 +39,14 @@ export const emailEncryptionComplete = (result: EmailEncryptionResult): boolean 
  * ciphertext, so a change made meanwhile by a customer wins, a second run finds nothing, and a run that stops is taken
  * up by the next. Best effort: a card that changed during the pass is skipped, and a café that fails is logged (ids
  * only) and the rest of it left, for the next start or the encrypt-card-emails command. So the pass ends by counting,
- * café by café, the addresses still without a ciphertext, and returns that with what it did.
+ * café by café, the addresses still without a ciphertext and those whose ciphertext names a key the keyring lacks, and
+ * returns that with what it did. The counts hold for the moment they were taken: a server of a release from before
+ * this one, still running, can write a clear-only address afterwards.
  */
 export async function encryptCardEmails(db: Kysely<Database>, secrets: Pick<CustomerSecrets, "phoneEncryption">, log: Log, batch = EMAIL_ENCRYPTION_BATCH): Promise<EmailEncryptionResult> {
   const { rows } = await sql<{ cafe_id: string }>`SELECT cafe_id FROM app.cafes_for_operator()`.execute(db);
-  const result: EmailEncryptionResult = { encrypted: 0, failedCafes: 0, remaining: 0 };
+  const result: EmailEncryptionResult = { encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 0 };
+  const keyIds = secrets.phoneEncryption.keys.map((key) => key.id);
   for (const { cafe_id: cafeId } of rows) {
     try {
       // By id, so a card that is skipped (changed meanwhile) is never read again in this run.
@@ -75,9 +87,16 @@ export async function encryptCardEmails(db: Kysely<Database>, secrets: Pick<Cust
       }
       // What the pass left in this café: cards that changed while it ran, or that a previous release wrote meanwhile.
       const left = await withCafe(db, cafeId, (trx) =>
-        trx.selectFrom("cards").select(sql<string>`count(*)`.as("n")).where("email", "is not", null).where("email_ciphertext", "is", null).executeTakeFirstOrThrow(),
+        trx
+          .selectFrom("cards")
+          .select([
+            sql<string>`count(*) FILTER (WHERE email IS NOT NULL AND email_ciphertext IS NULL)`.as("remaining"),
+            sql<string>`count(*) FILTER (WHERE email_ciphertext IS NOT NULL AND email_key_id <> ALL(${keyIds}::text[]))`.as("unreadable"),
+          ])
+          .executeTakeFirstOrThrow(),
       );
-      result.remaining += Number(left.n);
+      result.remaining += Number(left.remaining);
+      result.unreadable += Number(left.unreadable);
     } catch (error) {
       result.failedCafes += 1;
       log.error({ err: error, cafeId }, "card email encryption failed");

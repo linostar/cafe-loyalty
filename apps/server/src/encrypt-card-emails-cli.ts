@@ -5,7 +5,9 @@ import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
 
 // Encrypts the recovery emails that have no ciphertext yet, as the server does at start-up (card-emails.ts), and says
 // what is left: to finish what a start-up pass skipped, for a restored older backup, and to prove that no address is
-// without a ciphertext (exit 0) before a release that no longer reads the clear value. Exit 1: run it again.
+// without a ciphertext, or encrypted with a key the keyring lacks (exit 0), before a release that no longer reads the
+// clear value. Exit 1: run it again, or put the missing key back. The proof holds only while no server of a release
+// from before this one can write (README, Customer cards).
 const envSchema = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   PHONE_ENCRYPTION_KEYS: keyringSchema,
@@ -44,9 +46,10 @@ try {
       },
     },
   );
-  // Counts only: never an address. Exit 0 only when no café failed and no address is left, so a script can trust it.
+  // Counts only: never an address. Exit 0 only when no café failed, no address is left and none names a missing key,
+  // so a script can trust it.
   process.stdout.write(
-    `Recovery emails encrypted: ${String(result.encrypted)}. Cafés that failed: ${String(result.failedCafes)}. Addresses still without a ciphertext: ${String(result.remaining)}.\n`,
+    `Recovery emails encrypted: ${String(result.encrypted)}. Cafés that failed: ${String(result.failedCafes)}. Addresses still without a ciphertext: ${String(result.remaining)}. Addresses encrypted with a key that PHONE_ENCRYPTION_KEYS does not list: ${String(result.unreadable)}.\n`,
   );
   exitCode = emailEncryptionComplete(result) ? 0 : 1;
 } catch (error) {

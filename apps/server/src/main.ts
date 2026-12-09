@@ -155,7 +155,7 @@ try {
     // Best effort, and never a reason not to serve: what is left is read from the clear value meanwhile.
     const result = await encryptCardEmails(database.db, secrets, app.log);
     if (!emailEncryptionComplete(result)) {
-      app.log.warn(result, "card emails are not all encrypted: the next start or the encrypt-card-emails command takes up the rest");
+      app.log.warn(result, "card emails are not all encrypted and readable: the next start or the encrypt-card-emails command takes up the rest; an unreadable one needs its key back in PHONE_ENCRYPTION_KEYS");
     } else if (result.encrypted > 0) {
       app.log.info(result, "card emails encrypted");
     }

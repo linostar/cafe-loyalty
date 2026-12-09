@@ -4,7 +4,7 @@ import { STAMP_SHAPE_PATHS } from "@cafe-loyalty/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { hashToken } from "./credentials.js";
-import { encryptCardEmails } from "./card-emails.js";
+import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
 import { decryptPhone, emailLookup, readCardEmail } from "./customer-crypto.js";
 import { MIN_SIGNUP_MS } from "./customer-pages.js";
 import { stampPicturePng } from "./stamp-picture.js";
@@ -1259,11 +1259,11 @@ describe("recovery emails at rest (migration 0044)", () => {
     expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).toContain("l•••@example.com");
     const first = await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet, 1);
     expect(first.encrypted).toBeGreaterThanOrEqual(1);
-    expect(first).toMatchObject({ failedCafes: 0, remaining: 0 });
+    expect(first).toMatchObject({ failedCafes: 0, remaining: 0, unreadable: 0 });
     await expectInStep(cardId, later);
     const before = await stored(cardId);
     // A second run finds nothing, and leaves what the first wrote.
-    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0 });
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 0 });
     expect((await stored(cardId)).email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
     // Removing an address the old way leaves no ciphertext behind either.
     await context.admin.query("UPDATE app.cards SET email = NULL, email_lookup = NULL WHERE id = $1", [cardId]);
@@ -1295,11 +1295,11 @@ describe("recovery emails at rest (migration 0044)", () => {
       await context.admin.query("COMMIT");
     }
     // The pass says what it left: the card it skipped, and nothing it could call done.
-    expect(await run).toEqual({ encrypted: 0, failedCafes: 0, remaining: 1 });
+    expect(await run).toEqual({ encrypted: 0, failedCafes: 0, remaining: 1, unreadable: 0 });
     // The run read the first address and wrote nothing once it saw the second: no ciphertext of the first beside it.
     expect(await stored(cardId)).toMatchObject({ email: second, email_ciphertext: null, email_key_id: null });
     // A second pass finishes it and reports nothing left.
-    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 1, failedCafes: 0, remaining: 0 });
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 1, failedCafes: 0, remaining: 0, unreadable: 0 });
     await expectInStep(cardId, second);
   });
 
@@ -1316,6 +1316,30 @@ describe("recovery emails at rest (migration 0044)", () => {
     expect(logged.length).toBeGreaterThan(0);
     expect(JSON.parse(logged[0] ?? "{}")).toMatchObject({ cafeId: h.owner.cafeId, cardId });
     expect(h.logs.join("")).not.toContain(email);
+  });
+
+  it("counts an address encrypted with a key the keyring lacks, and leaves it as it is", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: `rana-${randomUUID()}@example.com` }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // As after a key was taken out of PHONE_ENCRYPTION_KEYS, or a backup restored beside another keyring.
+    const { rows } = await context.admin.query<{ email_key_id: string }>("SELECT email_key_id FROM app.cards WHERE id = $1", [cardId]);
+    await context.admin.query("UPDATE app.cards SET email_key_id = 'gone' WHERE id = $1", [cardId]);
+    const before = await stored(cardId);
+    try {
+      const result = await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+      expect(result).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 1 });
+      expect(emailEncryptionComplete(result)).toBe(false);
+      // Not overwritten from the clear value: the ciphertext and its key id are what they were.
+      const after = await stored(cardId);
+      expect(after.email_key_id).toBe("gone");
+      expect(after.email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
+      // It reads as no address meanwhile (logged), never as the clear value.
+      expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).not.toContain("•••@");
+    } finally {
+      await context.admin.query("UPDATE app.cards SET email_key_id = $2 WHERE id = $1", [cardId, rows[0]?.email_key_id]);
+    }
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 0 });
   });
 
   it("refuses a ciphertext without its key id, or on a card with no address", async () => {
