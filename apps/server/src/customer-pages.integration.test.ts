@@ -649,6 +649,9 @@ describe("web card", () => {
     await second.app.inject({ method: "POST", url: `/c/${there}/delete`, ...formBody({ confirm: "yes" }) });
     expect(await customerCount()).toBe(0);
     expect(await auditActions(first.owner.cafeId)).toContain("card.deleted");
+    // The customer's own deletion: no actor, and a source that tells it from an owner's or the operator's (Members).
+    const { rows: audited } = await context.admin.query("SELECT actor_type, actor_id, entity_type, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.deleted'", [first.owner.cafeId]);
+    expect(audited).toEqual([{ actor_type: "system", actor_id: null, entity_type: "card", changes: { source: "customer" } }]);
   });
 
   it("shows the saved notice in the section that saved, and keeps it when switching language", async () => {

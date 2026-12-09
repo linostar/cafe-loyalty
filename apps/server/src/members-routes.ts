@@ -1,13 +1,15 @@
 import { withCafe, type AuditActorType, type Database } from "@cafe-loyalty/db";
 import { ApiError, MEMBERS_PAGE_SIZE, apiText, membersRequestSchema, normalizePhoneInput, ownerEmailSchema, phoneDisputeClearSchema, type MembersPage, type MembersRequest } from "@cafe-loyalty/shared";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
 import { operatorOf, ownerOf } from "./access.js";
+import { deleteCard, type CardDeleter } from "./card-deletion.js";
 import { decryptPhone, emailLookup, phoneLookup, readCardEmail, type CustomerSecrets } from "./customer-crypto.js";
 import { CONTACT_SHARED_FROM_VERSION } from "./customer-html.js";
 import { audit } from "./db-helpers.js";
-import { parseInput } from "./http-errors.js";
+import { parseInput, rateLimited } from "./http-errors.js";
+import { RateLimiter } from "./rate-limit.js";
 
 export interface MembersRoutesOptions {
   db: Kysely<Database>;
@@ -15,7 +17,11 @@ export interface MembersRoutesOptions {
   secrets: CustomerSecrets;
 }
 
+/** The most members one owner, or one operator, may delete in an hour. */
+export const MEMBER_DELETIONS_PER_HOUR = 30;
+
 const idParams = z.object({ id: z.uuid("Use a café from the list.") });
+const cafeCardParams = z.object({ id: z.uuid("Use a café from the list."), cardId: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
 const cardNotFound = () => new ApiError("NOT_FOUND", apiText("This member's card does not exist. Reload the page to see the current list."));
 const cardParams = z.object({ id: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
 
@@ -98,11 +104,39 @@ export async function loadMembers(
 }
 
 /**
+ * Deletes a member's card for the owner or the operator, as the customer's own deletion does (deleteCard), inside the
+ * café's withCafe: only a card of that café is found (row-level security), and one that is unknown, another café's or
+ * already deleted answers the same NOT_FOUND. The row is locked first, so of two requests at once one deletes and
+ * audits and the other finds nothing.
+ */
+async function deleteMember(trx: Transaction<Database>, cardId: string, by: CardDeleter): Promise<void> {
+  const card = await trx.selectFrom("cards").select(["id", "cafe_id", "customer_id"]).where("id", "=", cardId).forUpdate().executeTakeFirst();
+  if (card === undefined) {
+    throw cardNotFound();
+  }
+  await deleteCard(trx, card, by);
+}
+
+/**
  * The Members page: the café's cards with their holders' names, numbers and emails, for the owner (`POST /members`) and
  * the operator (`POST /admin/cafes/:id/members`), never a device. Both see which numbers are disputed; only the owner clears one. POST, so what is searched stays out of addresses.
  */
 export function membersRoutes(app: FastifyInstance, options: MembersRoutesOptions, done: (error?: Error) => void): void {
   const { db, secrets } = options;
+  // A stolen session must not empty a café in seconds: at most this many deletions an hour, per owner and per operator
+  // (in memory, like every limit: per server process). Every attempt counts once its ids are valid, also one for a card
+  // that is not there, so the limit cannot be used to try card ids freely; a page that still lists a member deleted
+  // elsewhere spends one of its 30, no more.
+  const deletionsPerOwner = new RateLimiter(MEMBER_DELETIONS_PER_HOUR, 60 * 60 * 1000);
+  const deletionsPerOperator = new RateLimiter(MEMBER_DELETIONS_PER_HOUR, 60 * 60 * 1000);
+
+  function limitDeletions(limiter: RateLimiter, actorId: string, reply: FastifyReply): void {
+    const wait = limiter.hit(actorId);
+    if (wait > 0) {
+      throw rateLimited(reply, wait);
+    }
+  }
+
 
   app.post("/members", { config: { access: "owner" } }, async (request) => {
     const owner = ownerOf(request);
@@ -155,6 +189,36 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
     if (changed) {
       request.log.info({ cafeId: owner.cafeId, ownerId: owner.ownerId }, "card phone dispute cleared");
     }
+    return reply.code(204).send();
+  });
+
+  /**
+   * The owner deletes a member: the card with its stamps, passes and feedback, and the phone number once no café has a
+   * card for it, for good (deleteMember). Audited as the owner's, with the card's id only. A second request, or a page
+   * that still lists a card deleted meanwhile, gets NOT_FOUND and nothing else happens. The member's wallet pass stays
+   * on their phone as it last was and no longer updates (no job is queued, as for the customer's own deletion).
+   */
+  app.delete("/members/:id", { config: { access: "owner" } }, async (request, reply) => {
+    const owner = ownerOf(request);
+    const { id } = parseInput(cardParams, request.params);
+    limitDeletions(deletionsPerOwner, owner.ownerId, reply);
+    await withCafe(db, owner.cafeId, (trx) => deleteMember(trx, id, { actorType: "owner", actorId: owner.ownerId, source: "owner" }));
+    request.log.info({ cafeId: owner.cafeId, ownerId: owner.ownerId }, "member deleted by the owner");
+    return reply.code(204).send();
+  });
+
+  /** The operator deletes a member of the café in the path, as the owner does; a card of another café is NOT_FOUND. */
+  app.delete("/admin/cafes/:id/members/:cardId", { config: { access: "operator" } }, async (request, reply) => {
+    const operator = operatorOf(request);
+    const { id, cardId } = parseInput(cafeCardParams, request.params);
+    limitDeletions(deletionsPerOperator, operator.operatorId, reply);
+    await withCafe(db, id, async (trx) => {
+      if ((await trx.selectFrom("cafes").select("id").where("id", "=", id).executeTakeFirst()) === undefined) {
+        throw new ApiError("NOT_FOUND", apiText("This café no longer exists. Reload the list."));
+      }
+      await deleteMember(trx, cardId, { actorType: "operator", actorId: operator.operatorId, source: "operator" });
+    });
+    request.log.info({ cafeId: id, operatorId: operator.operatorId }, "member deleted by the operator");
     return reply.code(204).send();
   });
 

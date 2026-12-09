@@ -873,7 +873,7 @@ function OwnerArea({ path }: { path: OwnerPath | null }) {
           content = <ResultsPage />;
           break;
         case "/members":
-          content = <MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />;
+          content = <MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} deletePath={(cardId) => `/api/members/${cardId}`} />;
           break;
         case "/account":
           content = <AccountPage session={state.session} onSignedOut={signOut} />;
