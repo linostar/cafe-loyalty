@@ -122,11 +122,11 @@ export function passwordChangedEmail(to: string): EmailMessage {
     text: [
       `The password of your ${PRODUCT_NAME} account was just changed, and every signed-in session was ended.`,
       "If you did this, there is nothing more to do. The phones paired with your counter stay paired.",
-      "If you did not, reset your password now (Forgot your password? on the sign-in page). Then open the page of your paired phones in the dashboard and remove every phone you do not know.",
+      "If you did not, reset your password now (Forgot your password? on the sign-in page). Then open Devices in the dashboard and remove every phone you do not know.",
       "",
       `تم تغيير كلمة مرور حسابك في ${PRODUCT_NAME} للتو، وأُنهيت كل الجلسات المفتوحة.`,
-      "إذا كنت أنت من غيّرها، فلا شيء آخر عليك فعله. الهواتف المقترنة بالكاونتر تبقى مقترنة.",
-      "إذا لم تكن أنت، أعد تعيين كلمة المرور الآن (نسيت كلمة المرور؟ في صفحة تسجيل الدخول). ثم افتح صفحة الهواتف المقترنة في لوحة التحكم وأزل كل هاتف لا تعرفه.",
+      "إذا كنت أنت من غيّرها، فلا شيء آخر عليك فعله. الهواتف المرتبطة بالكاونتر تبقى مرتبطة.",
+      "إذا لم تكن أنت، أعد تعيين كلمة المرور الآن (نسيت كلمة المرور؟ في صفحة تسجيل الدخول). ثم افتح صفحة «الأجهزة» في لوحة التحكم وأزل كل هاتف لا تعرفه.",
     ].join("\n"),
   };
 }
