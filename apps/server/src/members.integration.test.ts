@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { MEMBERS_PAGE_SIZE, type MembersPage } from "@cafe-loyalty/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
+import { encryptCardEmails } from "./card-emails.js";
+import { emailLookup } from "./customer-crypto.js";
 import { setOperatorPassword } from "./operators.js";
-import { useApiHarness, withBearer, withCookie } from "./testing/api-harness.js";
+import { TEST_SECRETS, useApiHarness, withBearer, withCookie } from "./testing/api-harness.js";
 
 const context = useApiHarness();
 const { harness, signUp, pairDevice, issueCard } = context;
@@ -16,13 +18,16 @@ function operatorToken(response: LightMyRequestResponse): string {
   return match[1];
 }
 
-/** A card of `cafeId` with a holder's name, a number and an email, made `minutesAgo` ago under privacy notice `notice`. */
+/**
+ * A card of `cafeId` with a holder's name, a number and an email, made `minutesAgo` ago under privacy notice `notice`.
+ * The email as a release from before its encryption stored it (the clear value and its lookup).
+ */
 async function member(cafeId: string, fields: { name: string; phone: string; email: string; notice: 1 | 2; minutesAgo: number }): Promise<string> {
   const { cardId } = await issueCard(cafeId, { phone: fields.phone });
   await context.admin.query(
-    `UPDATE app.cards SET holder_name = $2, email = $3, email_lookup = decode(repeat('ab', 32), 'hex'), privacy_notice_version = $4,
+    `UPDATE app.cards SET holder_name = $2, email = $3, email_lookup = $6, privacy_notice_version = $4,
        created_at = now() - make_interval(mins => $5) WHERE id = $1`,
-    [cardId, fields.name, fields.email, fields.notice, fields.minutesAgo],
+    [cardId, fields.name, fields.email, fields.notice, fields.minutesAgo, emailLookup(TEST_SECRETS, fields.email)],
   );
   return cardId;
 }
@@ -89,16 +94,33 @@ describe("the Members page", () => {
     expect(pageOf(await app.asOwner({ page: 3 })).items).toEqual([]);
   });
 
-  it("searches part of a name or email, and a full number, never the number or email of a notice 1 holder", async () => {
+  it("shows the address from the ciphertext, whatever the clear column holds", async () => {
+    const app = await membersApp();
+    const emails = async () => pageOf(await app.asOwner({ page: 1 })).items.map((item) => item.email);
+    // Not yet encrypted: read from the clear value.
+    expect(await emails()).toEqual(["rana@example.com", "omar_k@example.com", null]);
+    await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, { error: () => undefined });
+    await context.admin.query("UPDATE app.cards SET email = 'decoy@example.org' WHERE cafe_id = $1", [app.owner.cafeId]);
+    expect(await emails()).toEqual(["rana@example.com", "omar_k@example.com", null]);
+    expect(pageOf(await app.asOperator(app.owner.cafeId, { page: 1 })).items.map((item) => item.email)).toEqual(["rana@example.com", "omar_k@example.com", null]);
+    // The search matches the lookup, never the clear column.
+    expect(pageOf(await app.asOwner({ query: "decoy@example.org", page: 1 })).items).toEqual([]);
+    expect(pageOf(await app.asOwner({ query: "rana@example.com", page: 1 })).items.map((item) => item.cardId)).toEqual([app.rana]);
+  });
+
+  it("searches part of a name, a full email address and a full number, never the number or email of a notice 1 holder", async () => {
     const app = await membersApp();
     const found = async (query: string) => pageOf(await app.asOwner({ query, page: 1 })).items.map((item) => item.cardId);
     expect(await found("  rana ")).toEqual([app.rana]);
     expect(await found("KHOURY")).toEqual([app.omar]);
     expect(await found("layla")).toEqual([app.older]);
-    expect(await found("omar_k@")).toEqual([app.omar]);
+    // A full address, as typed (trimmed, any case); addresses are encrypted, so part of one finds nothing.
+    expect(await found("  Omar_K@Example.com ")).toEqual([app.omar]);
+    expect(await found("omar_k@")).toEqual([]);
+    expect(await found("@example.com")).toEqual([]);
+    expect(await found("omar_k@example.co")).toEqual([]);
     // Notice 1: its email and number are not searched, so a search cannot tell they are its holder's.
-    expect(await found("layla@example")).toEqual([]);
-    expect(await found("@example.com")).toEqual([app.rana, app.omar]);
+    expect(await found("layla@example.com")).toEqual([]);
     expect(await found(`+961 ${spaced(app.phones.older)}`)).toEqual([]);
     expect(await found(spaced(app.phones.rana))).toEqual([app.rana]);
     expect(await found(`00${app.phones.omar.slice(1)}`)).toEqual([app.omar]);

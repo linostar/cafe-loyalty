@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
 import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName, singleLine } from "@cafe-loyalty/shared";
@@ -9,7 +9,7 @@ import { renderSVG } from "uqr";
 import { APPLE_PASS_LAYOUT_VERSION, applePassToken, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
 import type { BackgroundTasks } from "./background.js";
 import { hashToken, newToken } from "./credentials.js";
-import { emailLookup, encryptPhone, phoneLookup, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
+import { cardEmailColumns, emailLookup, encryptPhone, phoneLookup, readCardEmail, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
 import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, PRIVACY_NOTICE_VERSION, cardStyle, count, customerCsp, pickLang, shownNoticeVersion, t, type Lang, type MessageKey } from "./customer-html.js";
 import { cardSettingsView, cardView, deletedView, errorView, feedbackView, joinView, recoverView, restoreView, restoredView, undoEmailView, type FeedbackView, type JoinView, type NextStep, type SettingsSection } from "./customer-views.js";
 import { audit, now, secondsFromNow } from "./db-helpers.js";
@@ -267,13 +267,15 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       return undefined;
     }
     const secretHash = hashToken(secret);
-    return withLookup(db, { secretHash }, (trx) =>
+    const card = await withLookup(db, { secretHash }, (trx) =>
       trx
         .selectFrom("cards")
-        .select(["id", "cafe_id", "customer_id", "epoch", "stamps", "email", "offers_opt_in_at", "holder_name"])
+        .select(["id", "cafe_id", "customer_id", "epoch", "stamps", "email", "email_ciphertext", "email_key_id", "offers_opt_in_at", "holder_name"])
         .where("web_secret_hash", "=", secretHash)
         .executeTakeFirst(),
     );
+    // `email` is the address as stored encrypted (the clear column only for a card not yet encrypted, migration 0044).
+    return card === undefined ? undefined : { ...card, email: readCardEmail(secrets, { cafeId: card.cafe_id, cardId: card.id }, card, app.log) };
   }
 
   async function cardOrGone(secret: string) {
@@ -461,14 +463,16 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         .executeTakeFirst();
       const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
       // Consent times from the database clock, like every other time. Offers only when the box was ticked (AC 4); the
-      // card's settings page turns them on and off later. The email is stored as the settings page stores it.
+      // card's settings page turns them on and off later. The email is stored as the settings page stores it. The id is
+      // made here, not by the database: the address is encrypted for this card of this café (customer-crypto.ts).
+      const cardId = randomUUID();
       const card = {
+        id: cardId,
         cafe_id: cafe.id,
         web_secret_hash: webSecretHash,
         privacy_accepted_at: now(),
         offers_opt_in_at: offers ? now() : null,
-        email,
-        email_lookup: email === null ? null : emailLookup(secrets, email),
+        ...cardEmailColumns(secrets, { cafeId: cafe.id, cardId }, email),
         holder_name: holderName,
         // The notice this form showed (not the current one: a page opened before a deploy shows the older notice), so the
         // Members page knows what the holder agreed the café sees.
@@ -791,7 +795,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       // Still this link's card once locked: an undo or a restore committed while this waited re-keyed it.
       const old = await trx
         .selectFrom("cards")
-        .select(["email", "email_lookup"])
+        .select(["email", "email_lookup", "email_ciphertext", "email_key_id"])
         .where("id", "=", card.id)
         .where("web_secret_hash", "=", hashToken(secret))
         .forUpdate()
@@ -799,21 +803,25 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       if (old === undefined) {
         throw new PageError(404, "cardGone");
       }
-      const lookup = email === null ? null : emailLookup(secrets, email);
+      const ref = { cafeId: card.cafe_id, cardId: card.id };
+      const columns = cardEmailColumns(secrets, ref, email);
+      const lookup = columns.email_lookup;
       const changed = old.email_lookup === null ? lookup !== null : lookup?.equals(old.email_lookup) !== true;
       // A real change counts, so the undo link sent for it is ordered after every earlier one (email-undo.ts).
       const { email_change_seq: seq } = await trx
         .updateTable("cards")
-        .set({ email, email_lookup: lookup, ...(changed ? { email_change_seq: sql<number>`email_change_seq + 1` } : {}) })
+        .set({ ...columns, ...(changed ? { email_change_seq: sql<number>`email_change_seq + 1` } : {}) })
         .where("id", "=", card.id)
         .returning("email_change_seq")
         .executeTakeFirstOrThrow();
       await audit(trx, { cafeId: card.cafe_id, actorType: "system", actorId: null, action: email === null ? "card.email_removed" : "card.email_set", entityType: "card", entityId: card.id, changes: { source: "customer" } });
-      if (old.email === null || old.email_lookup === null || !changed) {
+      // The address it replaced, to tell: null also when it cannot be decrypted (logged), and then nobody is told.
+      const oldEmail = readCardEmail(secrets, ref, old, request.log);
+      if (oldEmail === null || old.email_lookup === null || !changed) {
         return undefined;
       }
       const cafe = await trx.selectFrom("cafes").select("name").where("id", "=", card.cafe_id).executeTakeFirstOrThrow();
-      return { email: old.email, lookup: old.email_lookup, cafeName: cafe.name, seq };
+      return { email: oldEmail, lookup: old.email_lookup, cafeName: cafe.name, seq };
     });
     request.log.info({ cafeId: card.cafe_id }, "card recovery email changed");
     if (replaced !== undefined && limits.noticesPerCardEmail.hit(`${card.id}:${replaced.lookup.toString("base64url")}`) > 0) {
@@ -1220,8 +1228,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       await trx
         .updateTable("cards")
         .set({
-          email: parsed.data,
-          email_lookup: lookup,
+          ...cardEmailColumns(secrets, { cafeId: ids.cafeId, cardId: ids.cardId }, parsed.data),
           epoch: sql<number>`epoch + 1`,
           web_secret_hash: hashToken(secret),
           email_change_seq: seq,

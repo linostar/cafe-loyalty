@@ -10,6 +10,7 @@
     "start": "node dist/main.js",
     "create-invite": "node --env-file-if-exists=../../.env dist/create-invite-cli.js",
     "create-operator": "node --env-file-if-exists=../../.env dist/create-operator-cli.js",
+    "encrypt-card-emails": "node --env-file-if-exists=../../.env dist/encrypt-card-emails-cli.js",
     "wallet-check": "node --env-file-if-exists=../../.env dist/wallet-check-cli.js",
     "freeze-sync-fixture": "tsx src/testing/freeze-sync-fixture.ts"
   },
