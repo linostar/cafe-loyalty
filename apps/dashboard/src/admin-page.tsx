@@ -1160,6 +1160,7 @@ function CafeMembersPage({ cafeId }: { cafeId: string }) {
   return (
     <MembersPage
       endpoint={`/api/admin/cafes/${cafe.id}/members`}
+      deletePath={(cardId) => `/api/admin/cafes/${cafe.id}/members/${cardId}`}
       cafeName={cafe.name}
       back={
         <p>

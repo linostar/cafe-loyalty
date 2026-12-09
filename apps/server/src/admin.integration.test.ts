@@ -221,6 +221,7 @@ describe("operator accounts (AC 39)", () => {
     const operatorRoutes = app.routes.filter((route) => route.access === "operator" && route.method !== "HEAD");
     expect(operatorRoutes.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
       "DELETE /api/admin/cafes/:id/logo",
+      "DELETE /api/admin/cafes/:id/members/:cardId",
       "DELETE /api/admin/cafes/:id/picture",
       "GET /api/admin/cafes",
       "GET /api/admin/session",

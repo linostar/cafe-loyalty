@@ -44,8 +44,20 @@ const AR = {
   "Yes, it is their number: the member who joined on {date}": "نعم، هذا رقمه: العضو الذي انضم في {date}",
   "The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.":
     "تم تأكيد الرقم وأُزيل النزاع عنه. إذا لم تُمسح هذه البطاقة في الكاونتر من قبل، فامسح رمز QR الخاص بها مرة واحدة: بعدها تعمل الأختام بالرقم.",
+  Actions: "الإجراءات",
+  "Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.":
+    "حذف العضو لا يمكن التراجع عنه: تُفقد بطاقته وأختامه وأي مكافأة مستحقة له. تبقى بطاقته في المحفظة على هاتفه لكنها لا تتحدّث بعد ذلك، وتُرفض أي زيارة تُمسح بها.",
+  "Delete member": "حذف العضو",
+  "Delete member: {name}": "حذف العضو: {name}",
+  "Delete member: joined on {date}": "حذف العضو: انضم في {date}",
+  "Yes, delete for good": "نعم، احذف نهائياً",
+  "Yes, delete for good: {name}": "نعم، احذف نهائياً: {name}",
+  "Yes, delete for good: joined on {date}": "نعم، احذف نهائياً: انضم في {date}",
+  "The member is deleted.": "تم حذف العضو.",
 } as const;
 
+/** The id of the text that says what deleting a member does, read with each of its buttons. */
+const DELETE_HINT = "members-delete-hint";
 /** The id of the text that says what confirming a disputed number does, read with each of its buttons. */
 const DISPUTE_HINT = "members-dispute-hint";
 
@@ -54,8 +66,8 @@ const FOUND = {
   ar: { one: "عضو واحد.", two: "عضوان.", few: "{n} أعضاء.", other: "{n} عضواً." },
 };
 
-/** `onConfirm`, for the owner only: confirms that a disputed number is this member's. */
-function Row({ member, pending, onConfirm }: { member: Member; pending: boolean; onConfirm?: (() => void) | undefined }) {
+/** `onConfirm`, for the owner only: confirms that a disputed number is this member's. `onDelete`: deletes the member, for good. */
+function Row({ member, pending, onConfirm, onDelete }: { member: Member; pending: boolean; onConfirm?: (() => void) | undefined; onDelete?: (() => void) | undefined }) {
   const t = useT(AR);
   const lang = useLang();
   // Each member's buttons have a name of their own: the member's, or, without one, when they joined (to the minute).
@@ -64,6 +76,10 @@ function Row({ member, pending, onConfirm }: { member: Member; pending: boolean;
     member.name === null
       ? { name: t("Confirm the number of the member who joined on {date}", { date: joined }), confirmName: t("Yes, it is their number: the member who joined on {date}", { date: joined }) }
       : { name: t("Confirm the number of {name}", { name: member.name }), confirmName: t("Yes, it is their number: {name}", { name: member.name }) };
+  const deleteNamed =
+    member.name === null
+      ? { name: t("Delete member: joined on {date}", { date: joined }), confirmName: t("Yes, delete for good: joined on {date}", { date: joined }) }
+      : { name: t("Delete member: {name}", { name: member.name }), confirmName: t("Yes, delete for good: {name}", { name: member.name }) };
   return (
     // Each cell names its column (`data-label`): below the wide layout a row is a card, its cells labelled lines (styles.css).
     <tr>
@@ -84,6 +100,11 @@ function Row({ member, pending, onConfirm }: { member: Member; pending: boolean;
       <td data-label={t("Joined")}>
         <time dateTime={member.joinedAt}>{dateFormat(lang, { dateStyle: "medium" }).format(new Date(member.joinedAt))}</time>
       </td>
+      {onDelete === undefined ? null : (
+        <td data-label={t("Actions")}>
+          <ConfirmButton label={t("Delete member")} confirmLabel={t("Yes, delete for good")} {...deleteNamed} pending={pending} onConfirm={onDelete} describedBy={DELETE_HINT} />
+        </td>
+      )}
     </tr>
   );
 }
@@ -92,14 +113,30 @@ function Row({ member, pending, onConfirm }: { member: Member; pending: boolean;
  * The café's members with their names, numbers and emails, a page at a time, with a search: the owner's `/members`
  * (`POST /api/members`) and the operator's `/admin/cafes/<id>/members`. Never on the counter: staff see a member only by
  * their card. Both see which numbers are disputed; with `clearDisputePath` (the owner's page) each has a button that
- * confirms the number is its member's, at the address this gives for the member's card.
+ * confirms the number is its member's, at the address this gives for the member's card. With `deletePath` (both pages)
+ * each member has a button that deletes them, for good, after asking again.
  */
-export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { endpoint: string; cafeName?: string; back?: ReactNode; clearDisputePath?: (cardId: string) => string }) {
+export function MembersPage({
+  endpoint,
+  cafeName,
+  back,
+  clearDisputePath,
+  deletePath,
+}: {
+  endpoint: string;
+  cafeName?: string;
+  back?: ReactNode;
+  clearDisputePath?: (cardId: string) => string;
+  deletePath?: (cardId: string) => string;
+}) {
   const t = useT(AR);
   const lang = useLang();
   const { pending, error, submit } = useSubmit();
   // The search and page a number was confirmed on: its notice goes when another search or page is asked for.
   const [confirmedOn, setConfirmedOn] = useState<{ query: string; page: number } | null>(null);
+  // A member was just deleted: said until the next search, page or action (the request itself may change meanwhile,
+  // when the last member of the last page went).
+  const [deleted, setDeleted] = useState(false);
   const [typed, setTyped] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const [request, setRequest] = useState<{ query: string; page: number }>({ query: "", page: 1 });
@@ -107,8 +144,29 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
   // and read the mark before it was cleared, is dropped (useApiData) and never puts the mark back.
   const [reload, setReload] = useState(0);
   const [state, setPage, retry] = useApiData(endpoint, membersPageSchema, reload, request);
+  const deleteMember = (member: Member, path: string) => {
+    setConfirmedOn(null);
+    setDeleted(false);
+    void submit(() => apiRequest("DELETE", path, noContent)).then((result) => {
+      if (result.ok) {
+        // At once: the member leaves the page shown and the count. The members are then loaded again, which fills the
+        // page from the next one, and goes back a page when this was the last member of the last page.
+        setPage((current) => {
+          const items = current.items.filter((item) => item.cardId !== member.cardId);
+          return { ...current, items, total: Math.max(0, current.total - (current.items.length - items.length)) };
+        });
+        setReload((count) => count + 1);
+        setDeleted(true);
+      } else if (isStale(result.error)) {
+        // Deleted meanwhile, from another tab or by the customer (the message says the card does not exist): the list
+        // is loaded again and no longer shows it.
+        setReload((count) => count + 1);
+      }
+    });
+  };
   const confirmNumber = (member: Member, path: string) => {
     setConfirmedOn(null);
+    setDeleted(false);
     // The dispute the owner sees and confirms, by its time as the list gave it: the server clears that one only.
     void submit(() => apiRequest("POST", path, noContent, { phoneDisputedAt: member.phoneDisputedAt })).then((result) => {
       if (result.ok) {
@@ -147,6 +205,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const go = (to: number) => {
       if (answered && to >= 1 && to <= pages && to !== page) {
+        setDeleted(false);
         setRequest((current) => ({ ...current, page: to }));
       }
     };
@@ -154,7 +213,11 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
       <>
         <p aria-live="polite">{plural(lang, FOUND, total)}</p>
         <FormError message={error} />
-        <Notice>{confirmedOn === request ? t("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.") : null}</Notice>
+        {deletePath === undefined || items.length === 0 ? null : (
+          <p id={DELETE_HINT} className="page-intro">
+            {t("Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.")}
+          </p>
+        )}
         {items.some((member) => member.phoneDisputedAt !== null) ? (
           <p id={DISPUTE_HINT} className="page-intro">
             {t("A number is disputed when someone else signed up here with the same number. The counter then refuses stamps by number for that card; its QR code still works.")}
@@ -174,6 +237,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
                   <th scope="col">{t("Email")}</th>
                   <th scope="col">{t("Stamps")}</th>
                   <th scope="col">{t("Joined")}</th>
+                  {deletePath === undefined ? null : <th scope="col">{t("Actions")}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -187,6 +251,13 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
                         ? undefined
                         : () => {
                             confirmNumber(member, clearDisputePath(member.cardId));
+                          }
+                    }
+                    onDelete={
+                      deletePath === undefined
+                        ? undefined
+                        : () => {
+                            deleteMember(member, deletePath(member.cardId));
                           }
                     }
                   />
@@ -239,6 +310,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
         className="stack members-search"
         onSubmit={(event) => {
           event.preventDefault();
+          setDeleted(false);
           setRequest({ query: typed.trim(), page: 1 });
         }}
       >
@@ -260,6 +332,7 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
               type="button"
               onClick={() => {
                 setTyped("");
+                setDeleted(false);
                 setRequest({ query: "", page: 1 });
                 // This button goes with the search: the keyboard moves to the search box.
                 form.current?.querySelector<HTMLInputElement>('input[name="query"]')?.focus();
@@ -270,6 +343,8 @@ export function MembersPage({ endpoint, cafeName, back, clearDisputePath }: { en
           )}
         </div>
       </form>
+      {/* Always in the page, also while the list loads again after a deletion, so its text is announced when it changes. */}
+      <Notice>{deleted ? t("The member is deleted.") : confirmedOn === request ? t("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.") : null}</Notice>
       {content}
     </section>
   );

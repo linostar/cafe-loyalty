@@ -4,6 +4,7 @@ import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
 import { encryptCardEmails } from "./card-emails.js";
 import { emailLookup } from "./customer-crypto.js";
+import { MEMBER_DELETIONS_PER_HOUR } from "./members-routes.js";
 import { setOperatorPassword } from "./operators.js";
 import { TEST_SECRETS, useApiHarness, withBearer, withCookie } from "./testing/api-harness.js";
 
@@ -235,6 +236,96 @@ describe("the Members page", () => {
     expect((await clear({ phoneDisputedAt: second })).statusCode).toBe(204);
     expect(await disputedAt()).toBeNull();
     expect(await audits()).toBe(4);
+  });
+
+  it("lets the owner and the operator delete a member for good, as the customer's own deletion does, each under their own name", async () => {
+    const app = await membersApp();
+    const other = await signUp(app.app);
+    const exists = async (table: "cards" | "customers" | "apple_passes" | "google_passes", column: string, id: string) =>
+      (await context.admin.query(`SELECT 1 FROM app.${table} WHERE ${column} = $1`, [id])).rowCount;
+    const customerOf = async (cardId: string) => (await context.admin.query<{ customer_id: string }>("SELECT customer_id FROM app.cards WHERE id = $1", [cardId])).rows[0]?.customer_id ?? "missing";
+    const audits = async (cafeId: string) =>
+      (
+        await context.admin.query<{ actor_type: string; actor_id: string | null; entity_type: string; entity_id: string; changes: Record<string, unknown> }>(
+          "SELECT actor_type, actor_id, entity_type, entity_id, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.deleted' ORDER BY id",
+          [cafeId],
+        )
+      ).rows;
+    const asOwner = (cardId: string, session = app.owner.session) => app.app.inject({ method: "DELETE", url: `/api/members/${cardId}`, headers: withCookie(session), payload: {} });
+    const asOperator = (cafeId: string, cardId: string) =>
+      app.app.inject({ method: "DELETE", url: `/api/admin/cafes/${cafeId}/members/${cardId}`, headers: { cookie: `__Host-cl_operator=${app.operator}` }, payload: {} });
+
+    // A member with an Apple and a Google pass, whose number also has a card at another café.
+    const card = await issueCard(app.owner.cafeId, { phone: newNumber("70") });
+    expect((await app.app.inject({ method: "GET", url: `/c/${card.webSecret}/apple-pass` })).statusCode).toBe(200);
+    expect((await app.app.inject({ method: "GET", url: `/c/${card.webSecret}/google-pass?lang=en` })).statusCode).toBe(303);
+    expect([await exists("apple_passes", "card_id", card.cardId), await exists("google_passes", "card_id", card.cardId)]).toEqual([1, 1]);
+    const shared = await customerOf(card.cardId);
+    await context.admin.query("INSERT INTO app.cards (cafe_id, customer_id, web_secret_hash, privacy_accepted_at) VALUES ($1, $2, decode(md5(random()::text) || md5(random()::text), 'hex'), now())", [other.cafeId, shared]);
+
+    // Not a device, not another café's owner (the same answer as for a card that does not exist), not a bad id.
+    expect((await app.app.inject({ method: "DELETE", url: `/api/members/${card.cardId}`, headers: withBearer(app.device.accessToken), payload: {} })).statusCode).toBe(403);
+    const theirs = await asOwner(card.cardId, other.session);
+    expect(theirs.statusCode).toBe(404);
+    expect(theirs.json()).toEqual((await asOwner(randomUUID())).json());
+    expect((await asOwner("not-an-id")).statusCode).toBe(400);
+    // The operator: only a card of the café in the address, and only a café that exists.
+    expect((await asOperator(other.cafeId, card.cardId)).statusCode).toBe(404);
+    expect((await asOperator(randomUUID(), card.cardId)).statusCode).toBe(404);
+    expect(await exists("cards", "id", card.cardId)).toBe(1);
+    expect(await audits(app.owner.cafeId)).toEqual([]);
+
+    // The owner deletes it: the card and its passes go; the number stays, for the other café's card.
+    const deleted = await asOwner(card.cardId);
+    expect(deleted.statusCode).toBe(204);
+    expect(deleted.body).toBe("");
+    expect([await exists("cards", "id", card.cardId), await exists("apple_passes", "card_id", card.cardId), await exists("google_passes", "card_id", card.cardId)]).toEqual([0, 0, 0]);
+    expect(await exists("customers", "id", shared)).toBe(1);
+    expect(pageOf(await app.asOwner({ page: 1 })).items.map((item) => item.cardId)).not.toContain(card.cardId);
+    // Again (another tab that still lists it): not found, and nothing more is written.
+    expect((await asOwner(card.cardId)).statusCode).toBe(404);
+    expect((await asOperator(app.owner.cafeId, card.cardId)).statusCode).toBe(404);
+    expect(await audits(app.owner.cafeId)).toEqual([{ actor_type: "owner", actor_id: app.owner.ownerId, entity_type: "card", entity_id: card.cardId, changes: { source: "owner" } }]);
+
+    // The operator deletes a member whose number has no other card: the number goes with it.
+    const last = await customerOf(app.rana);
+    expect((await asOperator(app.owner.cafeId, app.rana)).statusCode).toBe(204);
+    expect([await exists("cards", "id", app.rana), await exists("customers", "id", last)]).toEqual([0, 0]);
+    const rows = await audits(app.owner.cafeId);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ actor_type: "operator", entity_type: "card", entity_id: app.rana, changes: { source: "operator" } });
+    expect(rows[1]?.actor_id).not.toBeNull();
+    expect(rows[1]?.actor_id).not.toBe(app.owner.ownerId);
+    // No name, number or address in what the audit keeps.
+    expect(JSON.stringify(rows)).not.toMatch(/rana|example\.com|\+961/i);
+    expect(await audits(other.cafeId)).toEqual([]);
+  });
+
+  it("lets an owner, and an operator, delete at most 30 members an hour, counting every attempt", async () => {
+    const app = await membersApp();
+    const asOwner = (cardId: string) => app.app.inject({ method: "DELETE", url: `/api/members/${cardId}`, headers: withCookie(app.owner.session), payload: {} });
+    const asOperator = (cardId: string) =>
+      app.app.inject({ method: "DELETE", url: `/api/admin/cafes/${app.owner.cafeId}/members/${cardId}`, headers: { cookie: `__Host-cl_operator=${app.operator}` }, payload: {} });
+    const exists = async (cardId: string) => (await context.admin.query("SELECT 1 FROM app.cards WHERE id = $1", [cardId])).rowCount;
+    for (const [attempt, member] of [
+      [asOwner, app.rana],
+      [asOperator, app.omar],
+    ] as const) {
+      // An id that is no id is refused before it counts.
+      expect((await attempt("not-an-id")).statusCode).toBe(400);
+      // 30 attempts, here for cards that do not exist: each counts, so the limit cannot be used to try ids.
+      for (let tries = 1; tries <= MEMBER_DELETIONS_PER_HOUR; tries += 1) {
+        expect((await attempt(randomUUID())).statusCode).toBe(404);
+      }
+      const refused = await attempt(member);
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json()).toMatchObject({ code: "RATE_LIMITED", retryable: true });
+      expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
+      expect(await exists(member)).toBe(1);
+    }
+    // Each has their own budget: the owner's does not use up the operator's (checked above, in that order), and nothing
+    // was deleted or audited.
+    expect((await context.admin.query("SELECT 1 FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.deleted'", [app.owner.cafeId])).rowCount).toBe(0);
   });
 
   it("refuses a counter device, keeps other cafés' members out, and refuses a bad page or query", async () => {

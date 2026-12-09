@@ -257,6 +257,83 @@ describe("MembersPage", () => {
     });
   });
 
+  it("deletes a member after asking again, saying what is lost, and takes them off the list and the count", async () => {
+    // The server's list: the deleted member is no longer in it.
+    let members = [shared, { ...older, name: null }];
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        members = members.filter((member) => !path.endsWith(member.cardId));
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(respond({ items: members, total: members.length, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MembersPage endpoint="/api/members" deletePath={(cardId) => `/api/members/${cardId}`} />);
+    const row = (await screen.findByText("Test Member")).closest("tr") ?? document.body;
+    expect(screen.getByText("2 members.")).toBeInTheDocument();
+    // Every member has its own button, named apart: by name, or by when they joined.
+    const asks = screen.getAllByRole("button", { name: /^Delete member: / });
+    expect(asks.map((button) => button.getAttribute("aria-label"))).toEqual(["Delete member: Test Member", expect.stringMatching(/^Delete member: joined on /) as string]);
+    expect(asks.every((button) => button.textContent === "Delete member")).toBe(true);
+    const ask = within(row).getByRole("button", { name: "Delete member: Test Member" });
+    expect(ask).toHaveAccessibleDescription("Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.");
+    fireEvent.click(ask);
+    // Nothing is sent before the second step, which can be cancelled.
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole("button", { name: "Delete member: Test Member" }));
+    const confirm = within(row).getByRole("button", { name: "Yes, delete for good: Test Member" });
+    expect(confirm).toHaveClass("danger");
+    fireEvent.click(confirm);
+    expect(await screen.findByText("The member is deleted.")).toBeInTheDocument();
+    const [path, init] = fetch.mock.calls[1] ?? [];
+    expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}`, method: "DELETE", body: "{}" });
+    // The member is off the list and the count; the list is then loaded again; focus is on the page's heading.
+    expect(screen.queryByText("Test Member")).toBeNull();
+    expect(screen.getByText("1 member.")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
+    expect(screen.getByText("The member is deleted.")).toHaveAttribute("role", "status");
+  });
+
+  it("says when the member was already deleted elsewhere, and loads the list again without them", async () => {
+    let gone = false;
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      if (init?.method === "DELETE" && path.includes("/members/")) {
+        gone = true;
+        const body = { code: "NOT_FOUND", message: "This member's card does not exist. Reload the page to see the current list.", retryable: false };
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 404, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(respond({ items: gone ? [older] : [shared, older], total: gone ? 1 : 2, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    // The operator's page, at the café's own address.
+    const cafe = "0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d";
+    render(<MembersPage endpoint={`/api/admin/cafes/${cafe}/members`} cafeName="Fake Café" deletePath={(cardId) => `/api/admin/cafes/${cafe}/members/${cardId}`} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete member: Test Member" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete for good: Test Member" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This member's card does not exist. Reload the page to see the current list.");
+    await waitFor(() => {
+      expect(screen.queryByText("Test Member")).toBeNull();
+    });
+    expect(fetch.mock.calls[1]?.[0]).toBe(`/api/admin/cafes/${cafe}/members/${shared.cardId}`);
+    expect(screen.queryByText("The member is deleted.")).toBeNull();
+    // The operator deletes, but never confirms a number.
+    expect(screen.getByRole("button", { name: "Delete member: Older Member" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
+  });
+
+  it("has no Delete button and no Actions column on a page that is given no address to delete at", async () => {
+    stubMembers();
+    render(<MembersPage endpoint="/api/members" />);
+    await screen.findByText("Test Member");
+    expect(screen.queryByRole("button", { name: /^Delete member/ })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+  });
+
   it("shows the operator a disputed number with no way to confirm it", async () => {
     const fetch = vi.fn(() => Promise.resolve(respond({ items: [{ ...shared, phoneDisputedAt: "2026-11-20T09:00:00.000Z" }], total: 1, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE })));
     vi.stubGlobal("fetch", fetch);

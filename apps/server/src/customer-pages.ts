@@ -8,6 +8,7 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import { renderSVG } from "uqr";
 import { APPLE_PASS_LAYOUT_VERSION, applePassToken, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
 import type { BackgroundTasks } from "./background.js";
+import { deleteCard } from "./card-deletion.js";
 import { hashToken, newToken } from "./credentials.js";
 import { cardEmailColumns, emailLookup, encryptPhone, phoneLookup, readCardEmail, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
 import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, PRIVACY_NOTICE_VERSION, cardStyle, count, customerCsp, pickLang, shownNoticeVersion, t, type Lang, type MessageKey } from "./customer-html.js";
@@ -45,8 +46,6 @@ async function atLeast(started: number, ms: number): Promise<void> {
 
 /** A 256-bit secret in base64url, as card, recovery and form tokens are. */
 const isToken = (value: string): boolean => linkTokenSchema.safeParse(value).success;
-/** SQLSTATE of an ON DELETE RESTRICT foreign key refusing a delete. */
-const RESTRICT_VIOLATION = "23001";
 
 export interface CustomerPagesOptions {
   db: Kysely<Database>;
@@ -171,33 +170,6 @@ export function emailChangedNotice(to: string, storedCafeName: string, link: str
 
 /** A stored email as the settings page shows it: the local part's first character, then the domain ("r•••@example.com"). */
 export const maskEmail = (email: string): string => `${email.slice(0, 1)}•••${email.slice(email.lastIndexOf("@"))}`;
-
-/**
- * Deletes a card, with its Apple and Google passes, the Apple registrations, and its feedback requests and messages
- * (foreign key cascades), and, if that was its customer's last card anywhere, the customer (the phone number) too
- * (AC 9).
- * The customer's ON DELETE RESTRICT foreign key decides "anywhere", since this café's view cannot see other cafés'
- * cards; its refusal (restrict_violation, 23001) is rolled back to a savepoint and leaves the customer for those cards.
- */
-async function deleteCard(trx: Transaction<Database>, card: { id: string; cafe_id: string; customer_id: string | null }): Promise<void> {
-  await audit(trx, { cafeId: card.cafe_id, actorType: "system", actorId: null, action: "card.deleted", entityType: "card", entityId: card.id, changes: { source: "customer" } });
-  await trx.deleteFrom("cards").where("id", "=", card.id).execute();
-  if (card.customer_id === null) {
-    return;
-  }
-  await setLookup(trx, { customerId: card.customer_id });
-  await sql`SAVEPOINT delete_customer`.execute(trx);
-  try {
-    await trx.deleteFrom("customers").where("id", "=", card.customer_id).execute();
-    await sql`RELEASE SAVEPOINT delete_customer`.execute(trx);
-  } catch (error) {
-    if ((error as { code?: unknown }).code !== RESTRICT_VIOLATION) {
-      throw error;
-    }
-    await sql`ROLLBACK TO SAVEPOINT delete_customer`.execute(trx);
-    await sql`RELEASE SAVEPOINT delete_customer`.execute(trx);
-  }
-}
 
 /**
  * The customer-facing pages, server-rendered in Arabic and English without any script: café signup from its counter
