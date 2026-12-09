@@ -138,6 +138,10 @@ export const API_MESSAGES_AR = {
   "This event was already accepted or discarded. Reload the list.": "قُبل هذا الحدث أو أُهمل من قبل. أعد تحميل القائمة.",
   "This list position is not valid. Reload the list.": "موضع القائمة هذا غير صالح. أعد تحميل القائمة.",
   "Search with at most 254 characters.": "ابحث بـ 254 حرفاً على الأكثر.",
+  "This member's card does not exist. Reload the page to see the current list.": "بطاقة هذا العضو غير موجودة. أعد تحميل الصفحة لرؤية القائمة الحالية.",
+  "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.":
+    "تم التنازع على هذا الرقم مجدداً بعد تحميل هذه الصفحة. راجع القائمة، ثم أكّد الرقم مجدداً إذا كان لا يزال رقم هذا العضو.",
+  "Reload the page, then confirm the number again.": "أعد تحميل الصفحة، ثم أكّد الرقم مجدداً.",
   "Use a page number from the list.": "استخدم رقم صفحة من القائمة.",
   "Enter the number in international form, e.g. +96170123456.": "أدخل الرقم بالصيغة الدولية، مثل ‎+96170123456.",
   "This signup link is incomplete. Scan the café's code again.": "رابط التسجيل هذا ناقص. امسح رمز المقهى مجدداً.",

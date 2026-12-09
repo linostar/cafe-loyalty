@@ -488,8 +488,9 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         return;
       }
       if (linked === undefined) {
-        // The number already has a card here, so one of the two may not be the number's owner: that card is never
-        // stamped by number again (PHONE_DISPUTED), only by its QR. The minimum signup time hides this extra step (AC 5).
+        // The number already has a card here, so one of the two may not be the number's owner: that card is not
+        // stamped by number (PHONE_DISPUTED), only by its QR, until the café's owner confirms the number is its holder's
+        // (members-routes.ts). The minimum signup time hides this extra step (AC 5).
         await trx
           .updateTable("cards")
           .set({ phone_disputed_at: sql<Date>`coalesce(phone_disputed_at, ${now()})` })
