@@ -9,7 +9,7 @@ const AR = {
   Members: "الأعضاء",
   "Members of {name}": "أعضاء {name}",
   "Everyone with a loyalty card here, newest first. Search with part of a name, or with a full email address or mobile number.":
-    "كل من لديه بطاقة ولاء هنا، الأحدث أولاً. ابحث بجزء من اسم، أو ببريد إلكتروني كامل أو رقم جوال كامل.",
+    "كل من لديه بطاقة ولاء هنا، الأحدث أولاً. ابحث بجزء من اسم، أو ببريد إلكتروني كامل أو برقم جوال كامل.",
   "A member who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.":
     "العضو الذي انضم قبل تغيير إشعار الخصوصية يظهر باسمه فقط: فقد قيل له إن المقهى لا يرى رقمه ولا بريده الإلكتروني.",
   "Search members": "البحث في الأعضاء",
@@ -46,7 +46,7 @@ const AR = {
     "تم تأكيد الرقم وأُزيل النزاع عنه. إذا لم تُمسح هذه البطاقة في الكاونتر من قبل، فامسح رمز QR الخاص بها مرة واحدة: بعدها تعمل الأختام بالرقم.",
   Actions: "الإجراءات",
   "Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.":
-    "حذف العضو لا يمكن التراجع عنه: تُفقد بطاقته وأختامه وأي مكافأة مستحقة له. تبقى بطاقته في المحفظة على هاتفه لكنها لا تتحدّث بعد ذلك، وتُرفض أي زيارة تُمسح بها.",
+    "حذف العضو لا يمكن التراجع عنه: تُفقد بطاقته وأختامه وأي مكافأة مستحقة له. تبقى بطاقته في المحفظة على هاتفه لكنها لا تُحدَّث بعد ذلك، وتُرفض أي زيارة تُمسح بها.",
   "Delete member": "حذف العضو",
   "Delete member: {name}": "حذف العضو: {name}",
   "Delete member: joined on {date}": "حذف العضو: انضم في {date}",
