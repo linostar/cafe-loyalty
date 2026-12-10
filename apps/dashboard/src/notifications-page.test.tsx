@@ -106,6 +106,15 @@ describe("NotificationsPage", () => {
     );
   });
 
+  it("says the next message waits for the last one when an unfinished message blocks with no time", async () => {
+    stubApi(() => ({ ...PAGE, blocked: "sent_for_day", nextSendAt: null }));
+    render(<NotificationsPage />);
+    expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+    expect(screen.queryByText(/^You already sent a message/)).toBeNull();
+  });
+
   it("says a suspended café cannot send", async () => {
     stubApi(() => ({ ...PAGE, blocked: "suspended" }));
     render(<NotificationsPage />);

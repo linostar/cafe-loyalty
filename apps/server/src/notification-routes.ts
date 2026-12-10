@@ -20,6 +20,21 @@ const idParams = z.object({ id: z.uuid(apiText("Use a message from the list.")) 
  */
 const SEND_DAY = sql`CASE WHEN extract(hour FROM now() AT TIME ZONE time_zone) < 20 THEN (now() AT TIME ZONE time_zone)::date ELSE (now() AT TIME ZONE time_zone)::date + 1 END`;
 
+/**
+ * Whether the café's messages leave no room for a new one on `sendDay` (YYYY-MM-DD): `taken` when one is for that day
+ * or one of an earlier day is still unfinished, and `waiting` when only such an unfinished one blocks. A late message
+ * (one the worker could not finish on its day) must finish first: the next one would replace it on the passes, and its
+ * notifications would be lost.
+ */
+async function dayTaken(trx: Transaction<Database>, sendDay: string): Promise<{ taken: boolean; waiting: boolean }> {
+  const rows = await trx
+    .selectFrom("cafe_messages")
+    .select(sql<boolean>`send_day = ${sendDay}::date`.as("same_day"))
+    .where(sql<boolean>`send_day = ${sendDay}::date OR finished_at IS NULL`)
+    .execute();
+  return { taken: rows.length > 0, waiting: rows.length > 0 && !rows.some((row) => row.same_day) };
+}
+
 /** A page of the café's messages, newest first, with the audience and whether and until when the owner cannot send. */
 async function notificationsPage(trx: Transaction<Database>, cafeId: string, page: number): Promise<NotificationsPage> {
   const cafe = await trx
@@ -33,7 +48,7 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
     ])
     .where("id", "=", cafeId)
     .executeTakeFirstOrThrow();
-  const taken = await trx.selectFrom("cafe_messages").select("id").where(sql<boolean>`send_day = ${cafe.send_day}::date`).executeTakeFirst();
+  const { taken, waiting } = await dayTaken(trx, cafe.send_day);
   const total = await trx.selectFrom("cafe_messages").select(({ fn }) => fn.countAll<string>().as("count")).executeTakeFirstOrThrow();
   const audience = await trx.selectFrom("cards").select(({ fn }) => fn.countAll<string>().as("count")).where("offers_opt_in_at", "is not", null).executeTakeFirstOrThrow();
   const rows = await trx
@@ -52,7 +67,7 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
     .limit(NOTIFICATIONS_PAGE_SIZE)
     .offset((page - 1) * NOTIFICATIONS_PAGE_SIZE)
     .execute();
-  const blocked = cafe.plan === "suspended" ? "suspended" : taken === undefined ? "none" : "sent_for_day";
+  const blocked = cafe.plan === "suspended" ? "suspended" : taken ? "sent_for_day" : "none";
   return {
     items: rows.map(
       (row): Notification => ({
@@ -71,7 +86,8 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
     audience: Number(audience.count),
     timeZone: cafe.time_zone,
     blocked,
-    nextSendAt: blocked === "sent_for_day" ? cafe.next_send_at.toISOString() : null,
+    // Null when an unfinished message of an earlier day blocks: the next send waits for it, not for a time.
+    nextSendAt: blocked === "sent_for_day" && !waiting ? cafe.next_send_at.toISOString() : null,
   };
 }
 
@@ -95,8 +111,11 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
       if (cafe.plan === "suspended") {
         throw new ApiError("CONFLICT", apiText("Your café's plan is suspended. You cannot send messages."));
       }
-      const taken = await trx.selectFrom("cafe_messages").select("id").where(sql<boolean>`send_day = ${cafe.send_day}::date`).executeTakeFirst();
-      if (taken !== undefined) {
+      const { taken, waiting } = await dayTaken(trx, cafe.send_day);
+      if (waiting) {
+        throw new ApiError("CONFLICT", apiText("Your last message is still going out. You can send the next one once it is sent."));
+      }
+      if (taken) {
         throw new ApiError("CONFLICT", apiText("You already sent a message for that day. You can send one message a day."));
       }
       let body: string;

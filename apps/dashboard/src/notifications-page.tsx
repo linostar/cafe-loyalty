@@ -28,6 +28,7 @@ const AR = {
   "The message is saved. It goes out to your customers between 10:00 and 20:00 café time.": "تم حفظ الرسالة. تخرج إلى زبائنك بين 10:00 و20:00 بتوقيت المقهى.",
   "You already sent a message for {day}. You can send the next one from {time}.": "سبق أن أرسلت رسالة ليوم {day}. يمكنك إرسال الرسالة التالية ابتداءً من {time}.",
   "Your café's plan is suspended. You cannot send messages.": "خطة مقهاك موقوفة. لا يمكنك إرسال الرسائل.",
+  "Your last message is still going out. You can send the next one once it is sent.": "رسالتك الأخيرة لا تزال قيد الإرسال. يمكنك إرسال الرسالة التالية بعد أن تُرسل.",
   "Sent messages": "الرسائل المرسلة",
   "Sent messages, page {page} of {pages}": "الرسائل المرسلة، الصفحة {page} من {pages}",
   "No messages yet.": "لا رسائل بعد.",
@@ -161,7 +162,10 @@ export function NotificationsPage() {
           </form>
         ) : data.blocked === "suspended" ? (
           <p>{t("Your café's plan is suspended. You cannot send messages.")}</p>
-        ) : data.nextSendAt === null ? null : (
+        ) : data.nextSendAt === null ? (
+          // An unfinished message of an earlier day blocks: the next send waits for it, not for a time.
+          <p>{t("Your last message is still going out. You can send the next one once it is sent.")}</p>
+        ) : (
           // 20:00 café time on the day taken: the café's date of that moment is the day.
           <p>
             {t("You already sent a message for {day}. You can send the next one from {time}.", {

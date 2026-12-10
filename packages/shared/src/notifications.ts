@@ -47,7 +47,10 @@ export const notificationsPageSchema = z.object({
   timeZone: z.string(),
   /** Why the owner cannot send now. */
   blocked: z.enum(["none", "sent_for_day", "suspended"]),
-  /** When blocked is "sent_for_day": 20:00 café time on the taken send day, when the next send day opens. Otherwise null. */
+  /**
+   * When blocked is "sent_for_day": 20:00 café time on the taken send day, when the next send day opens. Null otherwise,
+   * and also when the block is an unfinished message of an earlier day: the next send waits until it is sent.
+   */
   nextSendAt: z.iso.datetime({ offset: false }).nullable(),
 });
 

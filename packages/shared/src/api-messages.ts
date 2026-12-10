@@ -112,6 +112,7 @@ export const API_MESSAGES_AR = {
   "Write the message.": "اكتب الرسالة.",
   "Use at most 150 characters.": "استخدم 150 حرفاً كحد أقصى.",
   "You already sent a message for that day. You can send one message a day.": "سبق أن أرسلت رسالة لذلك اليوم. يمكنك إرسال رسالة واحدة في اليوم.",
+  "Your last message is still going out. You can send the next one once it is sent.": "رسالتك الأخيرة لا تزال قيد الإرسال. يمكنك إرسال الرسالة التالية بعد أن تُرسل.",
   "Your café's plan is suspended. You cannot send messages.": "خطة مقهاك موقوفة. لا يمكنك إرسال الرسائل.",
   "This message is not in the list. Reload the page.": "هذه الرسالة ليست في القائمة. أعد تحميل الصفحة.",
   "Use a message from the list.": "استخدم رسالة من القائمة.",
