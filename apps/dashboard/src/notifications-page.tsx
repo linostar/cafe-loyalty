@@ -105,8 +105,8 @@ export function NotificationsPage() {
     unsaved.submit(() => {
       void submit(() => change("/api/notifications", parsed.data)).then((result) => {
         if (result.ok) {
-          // Only the text that was sent is cleared: what the owner typed while the request was on its way stays.
-          setText((current) => (current === text ? "" : current));
+          // The box is locked while the request is on its way, so this is the text that was sent.
+          setText("");
         }
       });
     });
@@ -148,6 +148,14 @@ export function NotificationsPage() {
     };
   }, [nextSendAt, unfinished, reloadKey]);
 
+  // A draft the page no longer shows cannot be seen, changed or sent: the day's message was taken (a past message sent
+  // again, a send from another tab or phone). It is dropped, and with it the question before leaving (state set during
+  // this render, as above).
+  if (data !== null && data.blocked !== "none" && (text !== "" || unsaved.dirty)) {
+    setText("");
+    unsaved.reset();
+  }
+
   let content: ReactNode = null;
   if (data === null) {
     content = <PageStatus state={state} onRetry={retry} />;
@@ -186,8 +194,12 @@ export function NotificationsPage() {
                 name="text"
                 rows={3}
                 dir="auto"
-                // maxLength counts UTF-16 units, so it would cut 150 emoji at 75: it only stops a large paste, and the schema keeps the limit.
+                // A cap on everything typed or pasted, in UTF-16 units as the browser counts: twice the limit, so that 150
+                // emoji (two units each) fit. The schema keeps the limit of 150, on the cleaned text. A text with many
+                // invisible characters, which the cleaning drops, can reach this cap before 150: the owner then sees it stop.
                 maxLength={2 * NOTIFICATION_MAX_LENGTH}
+                // Locked while a send is on its way: what is typed then could not be told from the text that was sent.
+                readOnly={pending}
                 value={text}
                 onChange={(event) => {
                   setText(event.target.value);

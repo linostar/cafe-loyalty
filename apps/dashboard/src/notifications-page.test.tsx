@@ -122,6 +122,48 @@ describe("NotificationsPage", () => {
     expect(leavingAsks()).toBe(false);
   });
 
+  it("locks the box while a send is on its way", async () => {
+    let answerPost: (response: Response) => void = () => undefined;
+    const fetch = vi.fn((_path: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Promise<Response>((resolve) => {
+            answerPost = resolve;
+          })
+        : Promise.resolve(respond(PAGE)),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(box).not.toHaveAttribute("readonly");
+    fireEvent.change(box, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    await waitFor(() => {
+      expect(box).toHaveAttribute("readonly");
+    });
+    await act(async () => {
+      answerPost(respond(TAKEN, 201));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+  });
+
+  it("drops a typed draft when a past message is sent again, as the day's one message is then used", async () => {
+    stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    render(<NotificationsPage />);
+    fireEvent.input(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "A draft" } });
+    expect(leavingAsks()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Send again: Closed on Friday" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send again to 14 cards: Closed on Friday" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    });
+    // The draft cannot be seen or sent any more: nothing is left to ask about.
+    await waitFor(() => {
+      expect(leavingAsks()).toBe(false);
+    });
+  });
+
   it("keeps asking before leaving when the send fails, as the message is still typed", async () => {
     const refused = { code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day.", retryable: false };
     vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => Promise.resolve(init?.method === "POST" ? respond(refused, 409) : respond(PAGE))));
