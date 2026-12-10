@@ -96,7 +96,7 @@ export function sendInTransaction(boss: PgBoss, trx: Transaction<Database>, name
 /**
  * Queues an update of each of these cards' wallet passes that this transaction marked changed (AC 12, 13), inside the
  * transaction (withCafe for their café), so a change that rolls back sends nothing. The database marks the passes
- * (triggers on cards, campaigns and campaign_announcements, migrations 0008, 0009 and 0013); at most one job waits per
+ * (triggers on cards, campaigns, campaign_announcements and card_messages, migrations 0008, 0009, 0013 and 0046); at most one job waits per
  * pass (its id is the singletonKey). Narrowed by card, so it reads only these cards' passes.
  */
 export async function queueChangedPasses(boss: PgBoss, trx: Transaction<Database>, cafeId: string, cardIds: readonly string[]): Promise<void> {
