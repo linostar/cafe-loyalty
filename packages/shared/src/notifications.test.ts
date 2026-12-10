@@ -20,12 +20,12 @@ describe("notificationCreateSchema", () => {
   it("drops control and invisible format characters but keeps line breaks", () => {
     // PostgreSQL refuses U+0000, and a direction override would reach the customers' lock screens.
     expect(notificationCreateSchema.parse({ text: "a\u0000b" })).toEqual({ text: "ab" });
-    expect(notificationCreateSchema.parse({ text: "‮abc" })).toEqual({ text: "abc" });
+    expect(notificationCreateSchema.parse({ text: "\u202Eabc" })).toEqual({ text: "abc" });
     expect(notificationCreateSchema.parse({ text: "a\nb" })).toEqual({ text: "a\nb" });
     // Only what is left is counted: a text of control characters alone is empty.
-    expect(notificationCreateSchema.safeParse({ text: "\u0000‮" }).success).toBe(false);
+    expect(notificationCreateSchema.safeParse({ text: "\u0000\u202E" }).success).toBe(false);
     // NFC: a letter and its combining accent become the one accented letter.
-    expect(notificationCreateSchema.parse({ text: "é" })).toEqual({ text: "é" });
+    expect(notificationCreateSchema.parse({ text: "e\u0301" })).toEqual({ text: "é" });
   });
 });
 
