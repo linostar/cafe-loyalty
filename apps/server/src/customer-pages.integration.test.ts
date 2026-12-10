@@ -33,8 +33,8 @@ async function join(app: FastifyInstance, code: string, phone: string, extra: Re
 const secretOf = (response: LightMyRequestResponse): string => /^\/c\/([A-Za-z0-9_-]{43})\?/.exec(String(response.headers.location))?.[1] ?? "missing";
 
 async function cardRow(secret: string) {
-  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date; privacy_notice_version: number }>(
-    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at, privacy_notice_version FROM app.cards WHERE web_secret_hash = $1",
+  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; claimed_customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date; privacy_notice_version: number }>(
+    "SELECT id, cafe_id, customer_id, claimed_customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at, privacy_notice_version FROM app.cards WHERE web_secret_hash = $1",
     [hashToken(secret)],
   );
   return rows[0];
@@ -260,6 +260,8 @@ describe("signup", () => {
     // Already here: a different, unlinked card; the existing card is untouched.
     expect(alreadyHere?.id).not.toBe(originalCard?.id);
     expect(alreadyHere?.customer_id).toBeNull();
+    // It remembers the number it asked for, to take it when the existing card is deleted (card-deletion.ts).
+    expect(alreadyHere?.claimed_customer_id).toBe(originalCard?.customer_id);
     expect(await cardRow(secretOf(original))).toMatchObject({ id: originalCard?.id, epoch: 1 });
   });
 

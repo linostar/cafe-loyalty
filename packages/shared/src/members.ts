@@ -31,6 +31,13 @@ export const memberSchema = z.object({
    * server from before this field (a rollback).
    */
   phoneDisputedAt: z.iso.datetime({ offset: false }).nullable().default(null),
+  /**
+   * True when this card has no number because its number already had another card here, and it will take the number if
+   * that card is deleted; only for a card whose holder agreed that the café sees their contact details (`contactShared`),
+   * false for any other, so nothing about the number of a holder who did not agree is told. False too from a server from
+   * before this field (a rollback).
+   */
+  phoneWaiting: z.boolean().default(false),
   joinedAt: z.iso.datetime({ offset: false }),
 });
 

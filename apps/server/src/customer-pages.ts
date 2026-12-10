@@ -242,7 +242,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     const card = await withLookup(db, { secretHash }, (trx) =>
       trx
         .selectFrom("cards")
-        .select(["id", "cafe_id", "customer_id", "epoch", "stamps", "email", "email_ciphertext", "email_key_id", "offers_opt_in_at", "holder_name"])
+        .select(["id", "cafe_id", "epoch", "stamps", "email", "email_ciphertext", "email_key_id", "offers_opt_in_at", "holder_name"])
         .where("web_secret_hash", "=", secretHash)
         .executeTakeFirst(),
     );
@@ -457,8 +457,16 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         .onConflict((conflict) => conflict.doNothing())
         .returning("id")
         .executeTakeFirst();
+      // The other card is the number's here, so this one has no number, and remembers which it asked for (the claim):
+      // when the number's card is deleted, the oldest waiting card takes the number (card-deletion.ts).
       const created =
-        linked ?? (await trx.insertInto("cards").values({ ...card, customer_id: null }).onConflict((conflict) => conflict.doNothing()).returning("id").executeTakeFirst());
+        linked ??
+        (await trx
+          .insertInto("cards")
+          .values({ ...card, customer_id: null, claimed_customer_id: customer.id })
+          .onConflict((conflict) => conflict.doNothing())
+          .returning("id")
+          .executeTakeFirst());
       if (created === undefined) {
         // The same form, sent at the same moment, created the card first.
         return;
@@ -1080,7 +1088,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
           throw new PageError(410, "linkExpired");
         }
         await setLookup(trx, { secretHash: used.email_lookup });
-        const cards = await trx.selectFrom("cards").select(["id", "cafe_id", "customer_id"]).where("email_lookup", "=", used.email_lookup).execute();
+        const cards = await trx.selectFrom("cards").select(["id", "cafe_id"]).where("email_lookup", "=", used.email_lookup).execute();
         if (cards.length === 0) {
           // The email was removed or its cards deleted since the link was sent; rolling back keeps nothing used.
           throw new PageError(410, "linkExpired");

@@ -82,6 +82,20 @@ describe("MembersPage", () => {
     expect(sent(fetch, 1).body).toEqual({ query: "", page: 2 });
   });
 
+  it("says in the number's place that a card waits for a number another card uses, and only for that card", async () => {
+    const waiting = { ...shared, cardId: "5e1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f09", name: "Waiting Member", phone: null, email: null, phoneWaiting: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(respond({ items: [shared, waiting], total: 2, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }))),
+    );
+    render(<MembersPage endpoint="/api/members" />);
+    const waitingRow = (await screen.findByText("Waiting Member")).closest("tr") ?? document.body;
+    expect(within(waitingRow).getByText("Number not linked: another card here uses it.")).toBeInTheDocument();
+    const normalRow = screen.getByText("Test Member").closest("tr") ?? document.body;
+    expect(within(normalRow).queryByText("Number not linked: another card here uses it.")).not.toBeInTheDocument();
+    expect(within(normalRow).getByText("+96170000001")).toBeInTheDocument();
+  });
+
   it("marks a disputed number, and the owner's page confirms it after asking, at the card's own address", async () => {
     // The mark is on the member until the clear was answered, as on the server.
     let cleared = false;

@@ -253,7 +253,13 @@ export interface CardsTable {
   id: ColumnType<string, string | undefined, never>;
   cafe_id: ColumnType<string, string, never>;
   /** Null for a card that is not linked to a phone number (the number already had a card at this café). */
-  customer_id: ColumnType<string | null, string | null | undefined, never>;
+  customer_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * The customer (phone number) this unlinked card asked for at signup, when the number already had a card here
+   * (migration 0047). When the number's card is deleted, the oldest card here that claims it gets it (customer_id) and
+   * the claim goes. Never set together with customer_id.
+   */
+  claimed_customer_id: ColumnType<string | null, string | null | undefined, string | null>;
   epoch: ColumnType<number, never, number>;
   web_secret_hash: ColumnType<Buffer, Buffer, Buffer>;
   stamps: ColumnType<number, never, number>;
@@ -676,6 +682,7 @@ export const TABLE_COLUMNS = {
     "id",
     "cafe_id",
     "customer_id",
+    "claimed_customer_id",
     "epoch",
     "web_secret_hash",
     "stamps",

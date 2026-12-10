@@ -78,6 +78,7 @@ export async function loadMembers(
       "customers.phone_ciphertext",
       "customers.phone_key_id",
       shared.as("contact_shared"),
+      sql<boolean>`cards.claimed_customer_id IS NOT NULL`.as("claims_number"),
     ])
     .orderBy("cards.created_at", "desc")
     .orderBy("cards.id", "desc")
@@ -94,6 +95,8 @@ export async function loadMembers(
       contactShared: row.contact_shared,
       stamps: row.stamps,
       phoneDisputedAt: row.phone_disputed_at,
+      // Only for a holder who agreed to share contact details: for the first notice, even this would tell about their number.
+      phoneWaiting: row.contact_shared && row.claims_number,
       joinedAt: row.created_at.toISOString(),
     })),
     total: Number(total),
@@ -110,7 +113,7 @@ export async function loadMembers(
  * audits and the other finds nothing.
  */
 async function deleteMember(trx: Transaction<Database>, cardId: string, by: CardDeleter): Promise<void> {
-  const card = await trx.selectFrom("cards").select(["id", "cafe_id", "customer_id"]).where("id", "=", cardId).forUpdate().executeTakeFirst();
+  const card = await trx.selectFrom("cards").select(["id", "cafe_id"]).where("id", "=", cardId).forUpdate().executeTakeFirst();
   if (card === undefined) {
     throw cardNotFound();
   }
