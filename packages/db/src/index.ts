@@ -59,6 +59,7 @@ export {
   GOOGLE_PASS_LAYOUT_VERSION,
   PASS_BACKGROUND,
   PASS_TEXT,
+  googleCardMessage,
   googleClassId,
   googleIssuerIdSchema,
   googleLogoUrl,

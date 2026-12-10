@@ -2,7 +2,7 @@ import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { CardMessage } from "./messages.js";
 import type { CardOffer } from "./offers.js";
-import { PASS_TEXT, googleClassId, googleLoyaltyClass, googleLoyaltyObject, googleObjectId, googleOfferMessage, messageText, offerText, signJwt, stampsText } from "./wallet.js";
+import { PASS_TEXT, googleCardMessage, googleClassId, googleLoyaltyClass, googleLoyaltyObject, googleObjectId, googleOfferMessage, messageText, offerText, signJwt, stampsText } from "./wallet.js";
 
 const ISSUER = "3388000000012345678";
 const PUBLIC_URL = "https://card.example.test";
@@ -15,9 +15,12 @@ const CONTENT = {
   program: { stampsRequired: 9, rewardNameAr: "قهوة مجانية", rewardNameEn: "Free coffee" },
   qr: "qr-token",
   offer: undefined,
+  message: undefined,
   feedbackUrl: undefined,
   look: { colors: { background: "#1f5a85", foreground: "#ffffff", label: "#e5eff7" }, stampShape: "cup" as const, stampMaskHash: null },
 };
+
+const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
 
 const OFFER: CardOffer = {
   kind: "campaign",
@@ -75,8 +78,6 @@ describe("win-back offer text", () => {
 });
 
 describe("message text", () => {
-  const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
-
   it("writes a message as its send date and its text, in each language", () => {
     expect(messageText("en", MESSAGE)).toBe("December 10 · Closed on Friday");
     // The same Arabic locale as the win-back date above, whose months are the Levantine ones.
@@ -185,6 +186,18 @@ describe("Google Wallet objects", () => {
     });
     // Google's message ids: letters, digits, '.', '_' or '-'.
     expect(googleOfferMessage(OFFER).id).toMatch(/^[A-Za-z0-9._-]+$/);
+  });
+
+  it("shows the café's message in a text module of its own, after the offer, and not on an INACTIVE object", () => {
+    const object = googleLoyaltyObject(ISSUER, { ...CONTENT, offer: OFFER, message: MESSAGE }, PUBLIC_URL);
+    expect(object.textModulesData.map((module) => module.id)).toEqual(["offer", "message", "reward", "about"]);
+    expect(object.textModulesData[1]).toMatchObject({ header: "Message from the café", body: "December 10 · Closed on Friday" });
+    expect(JSON.stringify(googleLoyaltyObject(ISSUER, { ...CONTENT, qr: null, message: MESSAGE }, PUBLIC_URL))).not.toContain("Closed on Friday");
+  });
+
+  it("announces a message with one notifying Google message, named by the message's id", () => {
+    expect(googleCardMessage(MESSAGE)).toMatchObject({ id: `message-${MESSAGE.messageId}`, header: "New message", body: "Closed on Friday", messageType: "TEXT_AND_NOTIFY" });
+    expect(googleCardMessage(MESSAGE).id).toMatch(/^[A-Za-z0-9._-]+$/);
   });
 
   it("links to the latest visit's feedback page, in Arabic and English, without notifying (AC 37)", () => {

@@ -672,6 +672,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       qr: signCardQr(secrets, { cardId: card.id, cafeId: card.cafe_id, epoch: card.epoch }),
       // Texts are left out of the link (googleSaveUrl); the write queued above adds the offer and the feedback link.
       offer: undefined,
+      message: undefined,
       feedbackUrl: undefined,
       look: found.cafe,
     });

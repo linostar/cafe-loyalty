@@ -798,6 +798,77 @@ describe("job queue", () => {
     }
   });
 
+  /**
+   * A Google pass whose card was opted in an hour ago and was sent the café's message now. The pass was saved an hour
+   * ago, or after the message when `savedAfter`; `appleOnDevice` gives the card an Apple pass on a phone.
+   */
+  async function messagedGooglePass({ notify = true, savedAfter = false, appleOnDevice = false } = {}) {
+    const pass = await googlePass();
+    await admin.query("UPDATE app.cards SET offers_opt_in_at = now() - interval '1 hour' WHERE id = $1", [pass.cardId]);
+    await admin.query(`UPDATE app.google_passes SET created_at = now() + interval '${savedAfter ? "1 second" : "-1 hour"}' WHERE id = $1`, [pass.passId]);
+    if (appleOnDevice) {
+      const applePassId = randomUUID();
+      await admin.query("INSERT INTO app.apple_passes (id, cafe_id, card_id, epoch, auth_token_hash, layout_version, delivered_xid) VALUES ($1, $2, $3, 1, $4, $5, pg_current_xact_id())", [
+        applePassId,
+        pass.cafeId,
+        pass.cardId,
+        randomBytes(32),
+        APPLE_PASS_LAYOUT_VERSION,
+      ]);
+      await admin.query("INSERT INTO app.apple_pass_registrations (cafe_id, pass_id, device_library_hash, push_token) VALUES ($1, $2, $3, $4)", [
+        pass.cafeId,
+        applePassId,
+        randomBytes(32),
+        randomBytes(32).toString("hex"),
+      ]);
+    }
+    const { rows } = await admin.query<{ id: string }>("INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day) VALUES ($1, 'Closed on Friday', $2, current_date) RETURNING id", [
+      pass.cafeId,
+      randomUUID(),
+    ]);
+    const messageId = rows[0]?.id ?? "missing";
+    await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, $4)", [pass.cafeId, messageId, pass.cardId, notify]);
+    return { ...pass, messageId };
+  }
+
+  it("notifies a Google pass once for a message, also when the job runs again", async () => {
+    const { cafeId, passId, messageId } = await messagedGooglePass();
+    const wallet = new FakeGoogleWallet();
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    await write();
+    expect(wallet.saved.at(-1)?.message).toMatchObject({ id: `message-${messageId}`, messageType: "TEXT_AND_NOTIFY" });
+    expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
+    await write();
+    expect(wallet.saved.at(-1)?.message).toBeUndefined();
+    expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
+  });
+
+  it("shows a message silently on a Google pass when the row does not notify, when the pass was saved after it, or when the Apple pass is on a device", async () => {
+    const cases = [{ notify: false }, { savedAfter: true }, { appleOnDevice: true }];
+    for (const options of cases) {
+      const { cafeId, passId } = await messagedGooglePass(options);
+      const wallet = new FakeGoogleWallet();
+      await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+      expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message"), JSON.stringify(options)).toBe(true);
+      expect(wallet.saved.at(-1)?.message, JSON.stringify(options)).toBeUndefined();
+    }
+  });
+
+  it("marks the pass as told before the write, so a failed write is not notified again on the retry", async () => {
+    const { cafeId, passId, messageId } = await messagedGooglePass();
+    const wallet = new FakeGoogleWallet();
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) });
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, logger, { cafeId, passId });
+    wallet.answer = new DeliveryError("fake failure", "google_500");
+    await expect(write()).rejects.toThrow();
+    expect(wallet.saved[0]?.message).toMatchObject({ id: `message-${messageId}` });
+    expect(lines).toContainEqual(expect.objectContaining({ level: 40, msg: "google message notification may not have been sent: the write failed", message: messageId }));
+    wallet.answer = "updated";
+    await write();
+    expect(wallet.saved.at(-1)?.message).toBeUndefined();
+  });
+
   it("counts the day in the café's time zone, not UTC's, for the daily cap and for notifying (AC 14)", async () => {
     const { cafeId } = await cafeAtDaytime();
     const earlier = await campaign(cafeId, "Morning", 0, 1440);
