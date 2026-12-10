@@ -497,13 +497,17 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
             .where("customer_id", "=", customer.id)
             .returning("id")
             .execute();
-          if (disputed.length === 0 && run === 1) {
-            continue;
+          if (disputed.length === 0) {
+            if (run === 1) {
+              continue;
+            }
+            // The number's card deleted again during the second run (twice in the milliseconds of one signup): a claim
+            // stored now would wait beside a number's card nobody marked, so the owner would never be asked to confirm.
+            // The signup fails instead and stores nothing; the customer sends the form again.
+            throw new Error("signup found the number's card deleted twice");
           }
           // This card has no number, and remembers which it asked for (the claim): when the number's card is deleted,
-          // the oldest waiting card takes the number (card-deletion.ts). After a second run that again found no card to
-          // mark, it is stored all the same: the number's card would have to be deleted twice in the milliseconds of
-          // one signup.
+          // the oldest waiting card takes the number (card-deletion.ts).
           created = await trx
             .insertInto("cards")
             .values({ ...card, customer_id: null, claimed_customer_id: customer.id })
