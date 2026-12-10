@@ -116,7 +116,7 @@ describe("buildApplePass", () => {
     expect(JSON.stringify(silent)).not.toContain("changeMessage");
   });
 
-  it("shows no message field without a message or on a voided pass, and keeps the offer field's own change message", async () => {
+  it("shows no message field without a message or on a voided pass, and keeps the message field's change message beside an offer that does not notify", async () => {
     const none = open(await buildApplePass(apple, "https://card.example.test", content));
     expect(none.text("en.lproj/pass.strings")).not.toContain("message_");
     const voided = open(await buildApplePass(apple, "https://card.example.test", { ...content, qr: null, message })).json;

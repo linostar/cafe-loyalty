@@ -67,7 +67,7 @@ export async function writeGooglePass(
       classHash: (await trx.selectFrom("cafes").select("google_class_hash").where("id", "=", job.cafeId).executeTakeFirstOrThrow()).google_class_hash,
       program: await trx.selectFrom("loyalty_programs").select(["stamps_required", "reward_name_ar", "reward_name_en"]).executeTakeFirst(),
       offers: await loadCardOffer(trx, pass.card_id),
-      messages: await loadCardMessage(trx, pass.card_id),
+      message: await loadCardMessage(trx, pass.card_id),
       feedback: await loadFeedbackRequest(trx, pass.card_id),
       appleOnDevice:
         (await trx
@@ -135,7 +135,7 @@ export async function writeGooglePass(
   if (notify) {
     await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ offer_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
   }
-  const message = current ? found.messages : undefined;
+  const message = current ? found.message : undefined;
   // The same rules for the café's message, and only when the offer does not notify in this write (the offer wins).
   const notifyMessage =
     !notify &&

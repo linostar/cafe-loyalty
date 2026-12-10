@@ -127,7 +127,7 @@ export function NotificationsPage() {
       <>
         {canSend ? (
           <form aria-labelledby={`${id}-title`} className="card">
-            <h3 id={`${id}-title`} tabIndex={-1}>
+            <h3 id={`${id}-title`}>
               {t("New message")}
             </h3>
             <div className="field">
