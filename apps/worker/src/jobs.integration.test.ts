@@ -661,14 +661,26 @@ describe("job queue", () => {
   it("moves passes on an older layout onto this release's, once, so a pass nobody stamps gets the new layout too", async () => {
     const apple = await passWithDevices(1);
     const google = await googlePass();
-    // As an earlier release left them: delivered, on its layouts.
-    await admin.query("UPDATE app.apple_passes SET layout_version = $2 WHERE id = $1", [apple.passId, APPLE_PASS_LAYOUT_VERSION - 1]);
-    await admin.query("UPDATE app.google_passes SET layout_version = 1 WHERE id = $1", [google.passId]);
-    const modifiedAt = async () => (await admin.query<{ modified_at: Date }>("SELECT modified_at FROM app.apple_passes WHERE id = $1", [apple.passId])).rows[0]?.modified_at;
-    const before = await modifiedAt();
     const { boss, task, pusher, wallet } = jobQueue();
     await task.start();
     try {
+      // The sweep's own schedule (minutes 4, 19, 34 and 49) would take these passes first when the test runs in such a
+      // minute, and the test's sweep below would then find none: this test runs the sweep itself. Removed before the
+      // passes are made outdated; a later test's start schedules it again. A run the schedule queued just before is let
+      // finish first: it finds these passes delivered and on the current layouts, so it leaves them.
+      await boss.unschedule(RESEND_QUEUE);
+      await vi.waitFor(
+        async () => {
+          const { rows } = await admin.query<{ open: number }>("SELECT count(*)::int AS open FROM pgboss.job WHERE name = $1 AND state IN ('created', 'retry', 'active')", [RESEND_QUEUE]);
+          expect(rows[0]?.open).toBe(0);
+        },
+        { timeout: 20_000, interval: 250 },
+      );
+      // As an earlier release left them: delivered, on its layouts.
+      await admin.query("UPDATE app.apple_passes SET layout_version = $2 WHERE id = $1", [apple.passId, APPLE_PASS_LAYOUT_VERSION - 1]);
+      await admin.query("UPDATE app.google_passes SET layout_version = 1 WHERE id = $1", [google.passId]);
+      const modifiedAt = async () => (await admin.query<{ modified_at: Date }>("SELECT modified_at FROM app.apple_passes WHERE id = $1", [apple.passId])).rows[0]?.modified_at;
+      const before = await modifiedAt();
       const id = (await boss.send(RESEND_QUEUE)) ?? "";
       expect(await finished(boss, RESEND_QUEUE, id, "completed")).toMatchObject({ output: { found: 2, queued: 2 } });
       await vi.waitFor(
