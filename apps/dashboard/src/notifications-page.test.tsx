@@ -36,7 +36,8 @@ describe("NotificationsPage", () => {
     const fetch = stubApi((_path, method) => (method === "POST" ? { ...TAKEN, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sentAt: null, recipients: null, notified: null }, SENT] } : PAGE));
     render(<NotificationsPage />);
     const box = await screen.findByRole("textbox", { name: "Message" });
-    expect(box).toHaveAttribute("maxlength", "150");
+    // Twice the limit: maxlength counts UTF-16 units, an emoji two; the schema keeps the limit of 150.
+    expect(box).toHaveAttribute("maxlength", "300");
     fireEvent.change(box, { target: { value: "  Hello  " } });
     expect(screen.getByText("5 of 150 characters")).toBeInTheDocument();
     // The hint and the counter are read with the box.
@@ -52,6 +53,20 @@ describe("NotificationsPage", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.getByRole("cell", { name: "Hello" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Push notifications" })).toHaveFocus();
+  });
+
+  it("counts an emoji as one character, as the server does, and sends 150 of them", async () => {
+    const fetch = stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    const text = "😀".repeat(150);
+    fireEvent.change(box, { target: { value: text } });
+    expect(screen.getByText("150 of 150 characters")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sent(fetch, 1)).toEqual({ path: "/api/notifications", method: "POST", body: JSON.stringify({ text }) });
   });
 
   it("does not send an empty message and says why at the box", async () => {
