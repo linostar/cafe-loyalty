@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dateFormat } from "./i18n.js";
 import { NotificationsPage } from "./notifications-page.js";
@@ -28,6 +28,7 @@ const sent = (fetch: ReturnType<typeof stubApi>, call: number) => {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -185,6 +186,94 @@ describe("NotificationsPage", () => {
     expect(await screen.findByText("Your café's plan is suspended. You cannot send messages.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+
+  it("loads the list again every minute while a message is unfinished, keeps the draft and the focus, and stops once all are sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sending = { ...SENT, state: "sending", recipients: null, notified: null };
+    let loads = 0;
+    // The second answer is the one the reload brings: the message is sent. Later ones stay the same.
+    const fetch = stubApi(() => {
+      loads += 1;
+      return loads === 1 ? { ...PAGE, items: [sending] } : PAGE;
+    });
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(within(screen.getByRole("row", { name: /Closed on Friday/ })).getByText("Sending")).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "Hello" } });
+    box.focus();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    expect(await within(screen.getByRole("row", { name: /Closed on Friday/ })).findByText("Sent")).toBeInTheDocument();
+    // Nothing else moved: the same box with its draft and focus, no loading text, and the notice says nothing.
+    expect(screen.getByRole("textbox", { name: "Message" })).toBe(box);
+    expect(box).toHaveValue("Hello");
+    expect(box).toHaveFocus();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    // Every message is sent: no more reloads.
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads the list again at the time the next send day opens, and shows the box then", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-10T17:59:00.000Z"));
+    let loads = 0;
+    const fetch = stubApi(() => {
+      loads += 1;
+      return loads === 1 ? TAKEN : PAGE;
+    });
+    render(<NotificationsPage />);
+    await screen.findByText(/^You already sent a message for /);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    // The next send day opens at 18:00 UTC, a minute from now: the reload comes a second after it.
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/^You already sent a message for /)).toBeNull();
+  });
+
+  it("loads the list again every minute while an earlier day's message blocks with no time known", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let loads = 0;
+    const fetch = stubApi(() => {
+      loads += 1;
+      return loads === 1 ? { ...PAGE, blocked: "sent_for_day", nextSendAt: null } : PAGE;
+    });
+    render(<NotificationsPage />);
+    expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the list when a reload fails, says nothing, and stops reloading once the page is closed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sending = { ...SENT, state: "sending", recipients: null, notified: null };
+    const fetch = vi.fn((): Promise<Response> => Promise.reject(new TypeError("Failed to fetch")));
+    fetch.mockImplementationOnce(() => Promise.resolve(respond({ ...PAGE, items: [sending] })));
+    vi.stubGlobal("fetch", fetch);
+    const { unmount } = render(<NotificationsPage />);
+    await screen.findByRole("row", { name: /Closed on Friday/ });
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    // The failure of the reload is not shown: no alert, and the list stays.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("row", { name: /Closed on Friday/ })).toBeInTheDocument();
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("shows a waiting message as planned for its day, with no counts", async () => {

@@ -5,8 +5,9 @@ import {
   notificationsPageSchema,
   plural,
   type Notification,
+  type NotificationsPage as NotificationsData,
 } from "@cafe-loyalty/shared";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { apiRequest } from "./api.js";
 import { ConfirmButton, Form, FormError, Notice, useSubmit } from "./forms.js";
 import { dateFormat, useApiText, useLang, useT } from "./i18n.js";
@@ -65,6 +66,9 @@ const SEND_AGAIN_TO = {
   },
 };
 
+/** The list loads again this often while a message is unfinished or an earlier day's message blocks (see the page). */
+const REFRESH_MS = 60 * 1000;
+
 const STATES = { waiting: "Waiting", sending: "Sending", sent: "Sent" } as const;
 
 /** `/notifications`: the owner's short messages to the customers' wallet cards, one a day, with the messages sent so far. */
@@ -74,7 +78,8 @@ export function NotificationsPage() {
   const lang = useLang();
   const id = useId();
   const [page, setPage] = useState(1);
-  const [state, setData, retry] = useApiData(`/api/notifications?page=${String(page)}`, notificationsPageSchema);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [state, setData, retry] = useApiData(`/api/notifications?page=${String(page)}`, notificationsPageSchema, reloadKey);
   const { pending, error, done, submit } = useSubmit();
   // Kept here, not in the form: the form comes and goes with the send restriction, and the draft stays with the page.
   const unsaved = useUnsavedChanges();
@@ -106,11 +111,45 @@ export function NotificationsPage() {
     });
   };
 
+  // The last list loaded, kept while a reload of the same page fails: the owner did nothing, so nothing is shown or
+  // announced, and the next reload tries again (state from an earlier render, set during this one).
+  const [lastLoaded, setLastLoaded] = useState<NotificationsData | null>(null);
+  if (state.status === "loaded" && state.data !== lastLoaded) {
+    setLastLoaded(state.data);
+  }
+  const data = state.status === "loaded" ? state.data : state.status === "failed" && lastLoaded?.page === page ? lastLoaded : null;
+
+  // What the list shows can change with no action of the owner: a message gets sent, and 20:00 café time opens the next
+  // send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about
+  // every minute while a message is unfinished or an earlier day's message blocks (no time is known then). A reload
+  // sets no loading state and replaces only the list, so the draft, the focus and the status regions stay as they are.
+  const nextSendAt = data?.nextSendAt ?? null;
+  const unfinished = data !== null && (data.items.some((item) => item.state !== "sent") || (data.blocked === "sent_for_day" && data.nextSendAt === null));
+  useEffect(() => {
+    const waits: number[] = [];
+    if (nextSendAt !== null) {
+      // A second after it, so the server has the new day too; a time already past (clocks differ) waits a minute.
+      const until = Date.parse(nextSendAt) - Date.now();
+      waits.push(until > 0 ? until + 1000 : REFRESH_MS);
+    }
+    if (unfinished) {
+      waits.push(REFRESH_MS);
+    }
+    if (waits.length === 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setReloadKey((key) => key + 1);
+    }, Math.min(...waits));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [nextSendAt, unfinished, reloadKey]);
+
   let content: ReactNode = null;
-  if (state.status !== "loaded") {
+  if (data === null) {
     content = <PageStatus state={state} onRetry={retry} />;
   } else {
-    const data = state.data;
     const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
     // Until the page asked for answers, the one shown is the previous one: paging from it would skip pages.
     const answered = data.page === page;
