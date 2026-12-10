@@ -60,12 +60,16 @@ export async function sendCafeMessages(boss: PgBoss, db: Kysely<Database>, logge
             return undefined;
           }
           const { rows: inserted } = await sql<{ card_id: string }>`
-            INSERT INTO card_messages (cafe_id, message_id, card_id, notify)
+            INSERT INTO card_messages (cafe_id, message_id, card_id, notify, created_at)
             SELECT cards.cafe_id, ${message.id}::uuid, cards.id,
                    -- Told of a campaign, given a welcome-back offer or notified by a message today: shown silently (AC 14).
                    NOT EXISTS (SELECT 1 FROM campaign_announcements a WHERE a.card_id = cards.id AND a.announced_at >= d.day_start)
                    AND NOT EXISTS (SELECT 1 FROM card_lapses l WHERE l.card_id = cards.id AND l.offered_at >= d.day_start)
-                   AND NOT EXISTS (SELECT 1 FROM card_messages m WHERE m.card_id = cards.id AND m.notify AND m.created_at >= d.day_start)
+                   AND NOT EXISTS (SELECT 1 FROM card_messages m WHERE m.card_id = cards.id AND m.notify AND m.created_at >= d.day_start),
+                   -- The time of this read, not of the transaction's start (the column's default now()): a card that opted in
+                   -- after the transaction began but before this read must not get a row older than its opt-in, which
+                   -- loadCardMessage would then never let notify.
+                   clock_timestamp()
               FROM cards
               JOIN cafes ON cafes.id = cards.cafe_id
               CROSS JOIN LATERAL (SELECT date_trunc('day', now() AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone AS day_start) AS d
