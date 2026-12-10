@@ -151,8 +151,10 @@ export function NotificationsPage() {
   // A draft the page no longer shows cannot be seen, changed or sent: the day's message was taken (a past message sent
   // again, a send from another tab or phone). It is dropped, and with it the question before leaving (state set during
   // this render, as above).
-  if (data !== null && data.blocked !== "none" && (text !== "" || unsaved.dirty)) {
+  if (data !== null && data.blocked !== "none" && (text !== "" || unsaved.dirty || problem !== null)) {
     setText("");
+    // Its error goes with it: the box, when it comes back, is empty and has nothing wrong.
+    setProblem(null);
     unsaved.reset();
   }
 
