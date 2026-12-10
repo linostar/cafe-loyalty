@@ -384,6 +384,31 @@ export interface CampaignAnnouncementsTable {
   announced_at: CreatedAt;
 }
 
+/** An owner's message to the customers' passes: one for each café and day, sent by the worker, which sets its result once, when done. */
+export interface CafeMessagesTable {
+  id: ColumnType<string, string | undefined, never>;
+  cafe_id: ColumnType<string, string, never>;
+  body: ColumnType<string, string, never>;
+  /** The owner who wrote it; no foreign key, so the history stays when the account goes. */
+  created_by: ColumnType<string, string, never>;
+  created_at: CreatedAt;
+  /** The café's local day it goes out on (select it with to_char(send_day, 'YYYY-MM-DD') where a string is needed). */
+  send_day: ColumnType<string, string, never>;
+  resent_from: ColumnType<string | null, string | null | undefined, never>;
+  finished_at: ColumnType<Date | null, never, Date>;
+  recipients: ColumnType<number | null, never, number>;
+  notified: ColumnType<number | null, never, number>;
+}
+
+/** A card an owner's message reached, once per message and card, and whether its pass notifies; never changed; deleted with the card. */
+export interface CardMessagesTable {
+  cafe_id: ColumnType<string, string, never>;
+  message_id: ColumnType<string, string, never>;
+  card_id: ColumnType<string, string, never>;
+  notify: ColumnType<boolean, boolean, never>;
+  created_at: CreatedAt;
+}
+
 /**
  * A card's lapse (AC 36), one per card and last visit, with the win-back offer it got, if any, when it got it: the
  * café's terms and margin at that time, until expires_at; closed when used (by used_visit_id), expired or withdrawn.
@@ -475,6 +500,8 @@ export interface GooglePassesTable {
   delivery_error: ColumnType<string | null, never, string | null>;
   /** When the pass last had a notifying write (an offer's announcement, AC 14), set before the write is tried. */
   offer_notified_at: ColumnType<Date | null, never, Date>;
+  /** When the pass last had a notifying write for an owner's message, set before the write is tried. */
+  message_notified_at: ColumnType<Date | null, never, Date>;
   /** The layout the pass was made on (GOOGLE_PASS_LAYOUT_VERSION); the worker's sweep moves older ones on. */
   layout_version: ColumnType<number, number | undefined, never>;
   created_at: CreatedAt;
@@ -573,6 +600,8 @@ export interface Database {
   campaigns: CampaignsTable;
   campaign_order_types: CampaignOrderTypesTable;
   campaign_announcements: CampaignAnnouncementsTable;
+  cafe_messages: CafeMessagesTable;
+  card_messages: CardMessagesTable;
   card_lapses: CardLapsesTable;
   feedback_requests: FeedbackRequestsTable;
   feedback: FeedbackTable;
@@ -731,6 +760,19 @@ export const TABLE_COLUMNS = {
   ],
   campaign_order_types: ["cafe_id", "campaign_id", "order_type_id"],
   campaign_announcements: ["cafe_id", "campaign_id", "card_id", "announced_at"],
+  cafe_messages: [
+    "id",
+    "cafe_id",
+    "body",
+    "created_by",
+    "created_at",
+    "send_day",
+    "resent_from",
+    "finished_at",
+    "recipients",
+    "notified",
+  ],
+  card_messages: ["cafe_id", "message_id", "card_id", "notify", "created_at"],
   card_lapses: [
     "id",
     "cafe_id",
@@ -775,6 +817,7 @@ export const TABLE_COLUMNS = {
     "delivery_failed_at",
     "delivery_error",
     "offer_notified_at",
+    "message_notified_at",
     "created_at",
     "layout_version",
   ],
@@ -815,6 +858,8 @@ export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = 
   campaigns: "cafe_id",
   campaign_order_types: "cafe_id",
   campaign_announcements: "cafe_id",
+  cafe_messages: "cafe_id",
+  card_messages: "cafe_id",
   card_lapses: "cafe_id",
   feedback_requests: "cafe_id",
   feedback: "cafe_id",

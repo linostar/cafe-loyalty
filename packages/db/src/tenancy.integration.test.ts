@@ -251,6 +251,13 @@ const FIXTURES: Readonly<Record<Exclude<TableName, "cafes" | GlobalTable>, (trx:
       .execute(),
   campaign_announcements: (trx, cafeId) =>
     trx.insertInto("campaign_announcements").values({ cafe_id: cafeId, campaign_id: idOf("campaign", cafeId), card_id: idOf("card", cafeId) }).execute(),
+  cafe_messages: (trx, cafeId) =>
+    trx
+      .insertInto("cafe_messages")
+      .values({ id: idOf("cafeMessage", cafeId), cafe_id: cafeId, body: "Fake message for the tenancy test.", created_by: ownerIdOf(cafeId), send_day: "2026-12-10" })
+      .execute(),
+  card_messages: (trx, cafeId) =>
+    trx.insertInto("card_messages").values({ cafe_id: cafeId, message_id: idOf("cafeMessage", cafeId), card_id: idOf("card", cafeId), notify: true }).execute(),
   feedback_requests: (trx, cafeId) =>
     trx
       .insertInto("feedback_requests")
