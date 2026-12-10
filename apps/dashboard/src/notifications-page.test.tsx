@@ -99,6 +99,8 @@ describe("NotificationsPage", () => {
     // The time it went out, in the café's time zone.
     expect(row.getByText(dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(SENT.sentAt)))).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+    // Send again is focusable, so the scroll area is not a stop of its own.
+    expect(screen.queryByRole("region", { name: "Sent messages, page 1 of 1" })).toBeNull();
 
     const again = screen.getByRole("button", { name: "Send again: Closed on Friday" });
     expect(again).toHaveTextContent(/^Send again$/);
@@ -116,6 +118,8 @@ describe("NotificationsPage", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    // With nothing in it to focus, the table's scroll area takes focus itself, so a keyboard can scroll it.
+    expect(screen.getByRole("region", { name: "Sent messages, page 1 of 1" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByText(/^You already sent a message for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
       `You already sent a message for ${dateFormat("en", { dateStyle: "medium", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
     );

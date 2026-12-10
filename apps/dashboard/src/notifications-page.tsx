@@ -122,6 +122,7 @@ export function NotificationsPage() {
     const hintId = `${id}-hint`;
     const counterId = `${id}-counter`;
     const errorId = `${id}-error`;
+    const caption = t("Sent messages, page {page} of {pages}", { page: String(data.page), pages: String(pages) });
     content = (
       <>
         {canSend ? (
@@ -180,9 +181,10 @@ export function NotificationsPage() {
         {data.items.length === 0 ? (
           <p className="empty">{t("No messages yet.")}</p>
         ) : (
-          <div className="table-scroll">
+          // Without Send again the table has nothing to focus: the wrapper takes focus itself, so a keyboard can scroll a table wider than the screen (WCAG 2.1.1).
+          <div className="table-scroll" tabIndex={canSend ? undefined : 0} role={canSend ? undefined : "region"} aria-label={canSend ? undefined : caption}>
             <table>
-              <caption>{t("Sent messages, page {page} of {pages}", { page: String(data.page), pages: String(pages) })}</caption>
+              <caption>{caption}</caption>
               <thead>
                 <tr>
                   <th scope="col">{t("Message")}</th>
