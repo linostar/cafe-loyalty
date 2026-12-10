@@ -369,6 +369,44 @@ describe("PassKit web service (AC 11)", () => {
     expect(readPass(await latest(app, pass)).json).toMatchObject({ storeCard: { auxiliaryFields: [], backFields: [{ key: "stamps" }, { key: "about" }] } });
   });
 
+  it("serves a pass with the card's newest message, which notifies on its day only, and without it once offers are off", async () => {
+    const app = await cafeApp();
+    // A café clock between 06:00 and 18:00 (Etc/GMT+6 is UTC-6), so "today" never turns over during the test.
+    await context.admin.query("UPDATE app.cafes SET time_zone = $2 WHERE id = $1", [app.owner.cafeId, new Date().getUTCHours() >= 12 ? "Etc/GMT+6" : "Etc/GMT-6"]);
+    const card = await issueCard(app.owner.cafeId);
+    const pass = await download(app, card.webSecret);
+    // The card is opted in before the message reaches it, so the message may notify.
+    expect((await app.app.inject({ method: "POST", url: `/c/${card.webSecret}/offers`, ...formBody({ offers: "yes" }) })).statusCode).toBe(303);
+    const none = readPass(await latest(app, pass));
+    expect(none.strings("en")).not.toContain("message_");
+    const lastModified = String((await latest(app, pass)).headers["last-modified"]);
+    // As the worker sends it: the message, and the card's row, which marks the card's passes changed.
+    const { rows } = await context.admin.query<{ id: string }>(
+      "INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day) VALUES ($1, $2, $3, current_date) RETURNING id",
+      [app.owner.cafeId, "Closed on Friday", randomUUID()],
+    );
+    const messageId = rows[0]?.id ?? "missing";
+    await context.admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, true)", [app.owner.cafeId, messageId, card.cardId]);
+    const sent = await latest(app, pass, { "if-modified-since": lastModified });
+    expect(sent.statusCode).toBe(200);
+    const message = readPass(sent);
+    expect(message.json).toMatchObject({
+      storeCard: { backFields: [{ key: "stamps" }, { key: "message", label: "message_label", value: "message_value", changeMessage: "message_change" }, { key: "about" }] },
+    });
+    expect(message.strings("en")).toContain('· Closed on Friday";');
+    // Fetched on a later day: the same message, silently.
+    await context.admin.query("UPDATE app.card_messages SET created_at = created_at - interval '2 days' WHERE card_id = $1", [card.cardId]);
+    const later = readPass(await latest(app, pass));
+    expect(later.json).toMatchObject({ storeCard: { backFields: [{ key: "stamps" }, { key: "message" }, { key: "about" }] } });
+    expect(later.strings("en")).toContain('· Closed on Friday";');
+    expect(JSON.stringify(later.json)).not.toContain("changeMessage");
+    // Offers off: the pass has no message field.
+    await context.admin.query("UPDATE app.cards SET offers_opt_in_at = NULL WHERE id = $1", [card.cardId]);
+    const off = readPass(await latest(app, pass));
+    expect(off.json).toMatchObject({ storeCard: { backFields: [{ key: "stamps" }, { key: "about" }] } });
+    expect(off.strings("en")).not.toContain("message_");
+  });
+
   it("puts a feedback request's link on the pass silently, and leaves it off a pass of an earlier epoch (AC 37)", async () => {
     const app = await cafeApp();
     const card = await issueCard(app.owner.cafeId);

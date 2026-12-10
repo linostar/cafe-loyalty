@@ -50,6 +50,7 @@ export { MIGRATIONS_DIR, MigrationFileError, loadMigrations, parseMigration, typ
 export { EMAIL_UNDO_PATH, EMAIL_UNDO_TTL_SECONDS, signEmailUndoToken, verifyEmailUndoToken } from "./email-undo.js";
 export { FEEDBACK_PATH, feedbackUrl, loadFeedbackRequest, signFeedbackToken, verifyFeedbackToken } from "./feedback.js";
 export { loadCardOffer, offerKey, type CardOffer } from "./offers.js";
+export { loadCardMessage, type CardMessage } from "./messages.js";
 export { base64PemSchema, keyFitsCertificate } from "./pem.js";
 export { originSchema } from "./config.js";
 export { APP_GROUP_ROLE, OWNER_GROUP_ROLE } from "./roles.js";
@@ -58,6 +59,7 @@ export {
   GOOGLE_PASS_LAYOUT_VERSION,
   PASS_BACKGROUND,
   PASS_TEXT,
+  googleCardMessage,
   googleClassId,
   googleIssuerIdSchema,
   googleLogoUrl,
@@ -66,6 +68,7 @@ export {
   googleObjectId,
   googleOfferMessage,
   googleServiceAccountSchema,
+  messageText,
   offerText,
   signJwt,
   stampPictureUrl,

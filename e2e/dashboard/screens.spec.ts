@@ -60,6 +60,22 @@ const held = (index: number, reason: string) => ({
   receivedAt: "2026-10-08T12:00:00.000Z",
 });
 
+/** The widest rows: a message of the longest length with four-digit counts, one still going out and one waiting (fake data only). */
+const NOTIFICATIONS = {
+  items: [
+    { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", text: "Fake test message. ".repeat(8).slice(0, 150), state: "sent", sendDay: "2026-10-07", sentAt: "2026-10-07T07:00:00.000Z", recipients: 9999, notified: 9999 },
+    { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", text: "Fake message going out", state: "sending", sendDay: "2026-10-08", sentAt: "2026-10-08T07:00:00.000Z", recipients: null, notified: null },
+    { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f03", text: "Fake message waiting", state: "waiting", sendDay: "2026-10-09", sentAt: null, recipients: null, notified: null },
+  ],
+  total: 3,
+  page: 1,
+  pageSize: 20,
+  audience: 9999,
+  timeZone: "Asia/Beirut",
+  blocked: "none",
+  nextSendAt: null,
+};
+
 const SIGNED_IN = {
   "GET /api/auth/session": reply(200, SESSION),
   "GET /api/cafe/visit-hours": reply(200, visitHours(WEEK)),
@@ -69,6 +85,7 @@ const SIGNED_IN = {
     running: [campaign("8b1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", "Quiet afternoons", [1, 2, 3, 4], 900, 1020)],
     ended: [{ ...campaign("8b1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", "Opening week", [1, 2, 3, 4, 5, 6, 7], 0, 1440), endedAt: "2026-10-05T08:00:00.000Z" }],
   }),
+  "GET /api/notifications": reply(200, NOTIFICATIONS),
   "GET /api/staff": reply(200, {
     staff: [
       { id: "9c1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Rami", revoked: false, createdAt: "2026-09-01T08:00:00.000Z" },
@@ -139,7 +156,7 @@ const ADMIN = {
   }),
 };
 
-const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"] as const;
+const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/notifications", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"] as const;
 
 /** A new café's Home, in its setup wizard (D1), and a set-up one's with the checklist of what is left (D22). */
 const NEW_CAFE = { ...SIGNED_IN, "GET /api/cafe": reply(200, { ...CAFE, cafe: { ...CAFE.cafe, setupFinishedAt: null, signupQrPrintedAt: null } }) };
@@ -147,6 +164,10 @@ const CHECKLIST = {
   ...SIGNED_IN,
   "GET /api/cafe": reply(200, { ...CAFE, cafe: { ...CAFE.cafe, setupFinishedAt: "2026-10-01T08:00:00.000Z", signupQrPrintedAt: null }, program: null, orderTypes: [] }),
 };
+/** Push notifications after today's message is sent: no box and no Send again, so the history table has nothing to focus. */
+const NOTIFICATIONS_SENT = { ...SIGNED_IN, "GET /api/notifications": reply(200, { ...NOTIFICATIONS, blocked: "sent_for_day", nextSendAt: "2026-10-09T17:00:00.000Z" }) };
+/** The history table's scroll area, which takes focus itself in that state, named by its caption. */
+const sentMessages = (page: Page) => page.getByRole("region", { name: /^Sent messages, page|^الرسائل المرسلة، الصفحة/ });
 /** The wizard's way on, whatever its label (Next, or Skip this step) and language. */
 const nextStep = (page: Page) => page.locator(".setup-wizard .actions button.primary");
 const ADMIN_PATHS = ["/admin", `/admin/cafes/${SESSION.cafe.id}`, "/admin/cafes/new", "/admin/password", `/admin/cafes/${SESSION.cafe.id}/members`] as const;
@@ -371,6 +392,17 @@ for (const { lang, locale } of LANGS) {
         await page.getByRole("combobox", { name: /^Month$|^الشهر$/ }).selectOption("2026-09");
         await expect(page.getByRole("status")).toHaveText(/^(Showing|تُعرض)/);
         await capture(page, testInfo, `dashboard-results-earlier-month${suffix}`);
+        await check(page);
+        await expectFocusNeverHidden(page);
+      });
+
+      test("Push notifications with today's message sent", async ({ page }, testInfo) => {
+        await mockApi(page, NOTIFICATIONS_SENT);
+        await page.goto("/notifications");
+        await expect(page.getByText(/^You already sent a message for |^سبق أن أرسلت رسالة ليوم /)).toBeVisible();
+        await expect(page.getByRole("textbox", { name: /^Message$|^الرسالة$/ })).toHaveCount(0);
+        await expect(sentMessages(page)).toHaveAttribute("tabindex", "0");
+        await capture(page, testInfo, `dashboard-notifications-sent${suffix}`);
         await check(page);
         await expectFocusNeverHidden(page);
       });
@@ -611,6 +643,16 @@ for (const { lang, locale } of LANGS) {
       await expect(page.locator("#setup-checklist-title")).toBeVisible();
       await expectLanguageAndFit(page, lang);
       await expectTextSpacing(page, lang);
+    });
+
+    test("Push notifications with today's message sent reflows, and its table can be scrolled by keyboard", async ({ page }) => {
+      await mockApi(page, NOTIFICATIONS_SENT);
+      await page.goto("/notifications");
+      await expect(sentMessages(page)).toHaveAttribute("tabindex", "0");
+      await expectLanguageAndFit(page, lang);
+      await expectTextSpacing(page, lang);
+      await expectNoAxeViolations(page);
+      await expectFocusNeverHidden(page);
     });
 
     test("the open void form reflows", async ({ page }) => {

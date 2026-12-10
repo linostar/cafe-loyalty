@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
+import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardMessage, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
 import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName, singleLine } from "@cafe-loyalty/shared";
 import { ICON_PNG_PATH, LOGO_SVG_PATH } from "@cafe-loyalty/ui";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -602,6 +602,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         stampMask: isSilhouetteShape(cafe.stampShape) ? await loadStampMask(trx, card.cafe_id, cafe.stampShape) : undefined,
         program: await trx.selectFrom("loyalty_programs").select(["stamps_required", "reward_name_ar", "reward_name_en"]).executeTakeFirst(),
         offers: await loadCardOffer(trx, card.id),
+        message: await loadCardMessage(trx, card.id),
         feedback: await loadFeedbackRequest(trx, card.id),
       };
     });
@@ -621,6 +622,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
           : { stampsRequired: found.program.stamps_required, rewardNameAr: arabicOr(found.program.reward_name_ar, found.program.reward_name_en), rewardNameEn: found.program.reward_name_en },
       qr: signCardQr(secrets, { cardId: card.id, cafeId: card.cafe_id, epoch: card.epoch }),
       offers: found.offers,
+      message: found.message,
       feedbackUrl: found.feedback === undefined ? undefined : feedbackUrl(options.publicUrl, secrets, found.feedback),
       reviewUrl: found.cafe.reviewUrl,
     });
@@ -670,6 +672,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       qr: signCardQr(secrets, { cardId: card.id, cafeId: card.cafe_id, epoch: card.epoch }),
       // Texts are left out of the link (googleSaveUrl); the write queued above adds the offer and the feedback link.
       offer: undefined,
+      message: undefined,
       feedbackUrl: undefined,
       look: found.cafe,
     });

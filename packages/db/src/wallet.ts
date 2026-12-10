@@ -2,6 +2,7 @@ import { createPrivateKey, createSign } from "node:crypto";
 import { formatUsd, isSilhouetteShape, plural, type Plural } from "@cafe-loyalty/shared";
 import { z } from "zod";
 import { cafeLogoPath, stampPicturePath, type CafeBranding } from "./branding.js";
+import type { CardMessage } from "./messages.js";
 import { offerKey, type CardOffer } from "./offers.js";
 
 /**
@@ -26,6 +27,9 @@ export const PASS_TEXT = {
     passOfferDetails: "{days}, {hours}, on {items}.",
     passOfferEveryDay: "Every day",
     passOfferAllDay: "all day",
+    passMessageLabel: "Message from the café",
+    passMessageChange: "%@",
+    passMessageNew: "New message",
     passWinBackHeadline: "Welcome back · {discount} off",
     passWinBackDetails: "On your next visit, until {date}.",
     passFeedbackLabel: "How was your visit?",
@@ -53,6 +57,9 @@ export const PASS_TEXT = {
     passOfferDetails: "{days}، {hours}، على {items}.",
     passOfferEveryDay: "كل يوم",
     passOfferAllDay: "طوال اليوم",
+    passMessageLabel: "رسالة من المقهى",
+    passMessageChange: "%@",
+    passMessageNew: "رسالة جديدة",
     passWinBackHeadline: "أهلاً بعودتك · خصم {discount}",
     passWinBackDetails: "في زيارتك القادمة، حتى {date}.",
     passFeedbackLabel: "كيف كانت زيارتك؟",
@@ -83,6 +90,13 @@ const LOCALES = { ar: "ar-LB", en: "en-US" } as const;
 /** A local minute of the day as 24-hour time; the end of the day (1440) is 00:00, as the dashboard shows it. */
 const clock = (minute: number): string => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 
+/** A stored day (YYYY-MM-DD) as "December 10" in Latin digits, read as a UTC date: the café's time zone already chose the day. */
+const dayText = (lang: "ar" | "en", day: string): string =>
+  new Intl.DateTimeFormat(`${LOCALES[lang]}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+
+/** A café's message in one language, the same on Apple and Google passes: the day it was sent, then its text. */
+export const messageText = (lang: "ar" | "en", message: CardMessage): string => `${dayText(lang, message.sentDay)} · ${message.body}`;
+
 /**
  * An offer's text in one language (AC 14), the same on Apple and Google passes: the headline ("Afternoon espresso · 20%
  * off", "Welcome back · 15% off"), which is what notifies, and its details (a campaign's days, hours and order types,
@@ -94,9 +108,7 @@ export function offerText(lang: "ar" | "en", offer: CardOffer): { headline: stri
   // In Latin digits in both languages, like the hours.
   const discount = offer.discount.kind === "percent" ? `${String(offer.discount.value)}%` : formatUsd(offer.discount.value, "en");
   if (offer.kind === "win_back") {
-    // The day as stored, read as a UTC date: the café's time zone already chose it.
-    const date = new Intl.DateTimeFormat(`${locale}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${offer.lastDay}T00:00:00Z`));
-    return { headline: text.passWinBackHeadline.replace("{discount}", discount), details: text.passWinBackDetails.replace("{date}", date) };
+    return { headline: text.passWinBackHeadline.replace("{discount}", discount), details: text.passWinBackDetails.replace("{date}", dayText(lang, offer.lastDay)) };
   }
   const list = (items: readonly string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
@@ -227,6 +239,8 @@ export interface GooglePassContent {
   qr: string | null;
   /** The offer the card shows (loadCardOffer), if any. */
   offer: CardOffer | undefined;
+  /** The café's message the card shows (loadCardMessage), if any. */
+  message: CardMessage | undefined;
   /** The feedback page of the card's latest feedback request (feedbackUrl, AC 37), if it has one. */
   feedbackUrl: string | undefined;
   /** How the café draws its stamps: the picture of them is in its shape (or logo) and colours (loadCafeBranding). */
@@ -275,7 +289,24 @@ export function googleOfferMessage(offer: CardOffer) {
 }
 
 /**
- * A card's whole loyalty object as it is now (AC 10): the offer it shows, a picture of its stamps (the hero image, read
+ * The message that announces a café's message on a Google pass: added once per pass with TEXT_AND_NOTIFY, as an
+ * offer's is (googleOfferMessage). Its id is the café message's, so each message is given to a pass once.
+ */
+export function googleCardMessage(message: CardMessage): GoogleOfferMessage {
+  const header = passText("passMessageNew");
+  const body = localized(message.body, message.body);
+  return {
+    id: `message-${message.messageId}`,
+    header: header.defaultValue.value,
+    body: body.defaultValue.value,
+    localizedHeader: header,
+    localizedBody: body,
+    messageType: "TEXT_AND_NOTIFY",
+  };
+}
+
+/**
+ * A card's whole loyalty object as it is now (AC 10): the offer and the café's message it shows, a picture of its stamps (the hero image, read
  * aloud as "4 of 9 stamps"), the reward and the card's QR, or, for an earlier epoch, an INACTIVE object without them
  * (AC 8). No stamps without a program: a card cannot collect any then. Written whole, so every write leaves Google with
  * the current card. Writes are silent (no notifyPreference); only an offer's message notifies (googleOfferMessage, AC 14).
@@ -302,6 +333,9 @@ export function googleLoyaltyObject(issuerId: string, content: GooglePassContent
         }),
     textModulesData: [
       ...(content.offer === undefined ? [] : [textModule("offer", offerTexts(content.offer).headline, offerTexts(content.offer).details)]),
+      ...(content.message === undefined
+        ? []
+        : [textModule("message", passText("passMessageLabel"), localized(messageText("en", content.message), messageText("ar", content.message)))]),
       ...(program === undefined ? [] : [textModule("reward", passText("passRewardLabel"), localized(program.rewardNameEn, program.rewardNameAr))]),
       textModule("about", passText("passAboutLabel"), passText("passAboutText")),
     ],

@@ -22,9 +22,12 @@ const content: ApplePassContent = {
   program: { stampsRequired: 9, rewardNameAr: "قهوة مجانية", rewardNameEn: "Free coffee" },
   qr: "CL1.card-qr-token",
   offers: { optedIn: false, offer: undefined },
+  message: undefined,
   feedbackUrl: undefined,
   reviewUrl: null,
 };
+
+const message = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
 
 const offer = {
   kind: "campaign" as const,
@@ -101,6 +104,31 @@ describe("buildApplePass", () => {
     // A voided pass shows no offer.
     const voided = open(await buildApplePass(apple, "https://card.example.test", { ...content, qr: null, offers: { optedIn: true, offer } })).json;
     expect(voided).toMatchObject({ storeCard: { auxiliaryFields: [], backFields: [{ key: "about" }] } });
+  });
+
+  it("shows the café's message on the back, notifying only when the message may notify", async () => {
+    const { json, text } = open(await buildApplePass(apple, "https://card.example.test", { ...content, message }));
+    expect(json).toMatchObject({ storeCard: { backFields: [{ key: "stamps" }, { key: "message", label: "message_label", value: "message_value", changeMessage: "message_change" }, { key: "about" }] } });
+    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "December 10 · Closed on Friday";');
+    expect(text("en.lproj/pass.strings")).toContain('"message_change" = "%@";');
+    expect(text("ar.lproj/pass.strings")).toContain('"message_label" = "رسالة من المقهى";');
+    const silent = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, mayNotify: false } })).json;
+    expect(JSON.stringify(silent)).not.toContain("changeMessage");
+  });
+
+  it("shows no message field without a message or on a voided pass, and keeps the message field's change message beside an offer that does not notify", async () => {
+    const none = open(await buildApplePass(apple, "https://card.example.test", content));
+    expect(none.text("en.lproj/pass.strings")).not.toContain("message_");
+    const voided = open(await buildApplePass(apple, "https://card.example.test", { ...content, qr: null, message })).json;
+    expect(voided).toMatchObject({ storeCard: { backFields: [{ key: "about" }] } });
+    const both = open(await buildApplePass(apple, "https://card.example.test", { ...content, offers: { optedIn: true, offer: { ...offer, mayNotify: false } }, message })).json;
+    expect(both).toMatchObject({ storeCard: { auxiliaryFields: [{ key: "offer" }], backFields: [{ key: "stamps" }, { key: "message", changeMessage: "message_change" }, { key: "offer_details" }, { key: "about" }] } });
+  });
+
+  it("writes a message with quotes, a backslash, a line break and %@ as the owner wrote it (Review Focus 1)", async () => {
+    const body = 'Try "Nour\\Blend"\n50%@ off';
+    const { text } = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, body } }));
+    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "December 10 · Try \\"Nour\\\\Blend\\"\\n50%@ off";');
   });
 
   it("links to the latest visit's feedback page on its back, silently, the link on a line of its own (AC 37)", async () => {

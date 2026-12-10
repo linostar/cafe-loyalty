@@ -30,8 +30,9 @@ export const WIN_BACK_BATCH = 500;
  * - gives the café's win-back offer, its terms and margin as they are now, for WIN_BACK_OFFER_DAYS, to each card still
  *   lapsed (no member visit since) that has none yet, once the café has one, the card is opted in to offers (AC 4) and
  *   it got none within the café's cool-down, so a lapse recorded before any of that becomes true still gets it later.
- *   This part holds the café's row like the campaign announcer, so the two share AC 14's daily cap without racing: a
- *   card told of a campaign today is given the offer on a later run.
+ *   This part holds the café's row like the campaign announcer and the owner's message job, so the three share AC 14's
+ *   daily cap without racing: a card told of a campaign, or notified by an owner's message, today is given the offer
+ *   on a later run.
  * The passes of the cards whose offer came or went are queued in the same transactions (triggers mark them).
  */
 export async function runWinBack(boss: PgBoss, db: Kysely<Database>, logger: Logger): Promise<{ cafes: number; lapsed: number; offered: number; expired: number }> {
@@ -157,6 +158,13 @@ async function giveOffers(trx: Transaction<Database>, cafeId: string): Promise<s
               SELECT 1 FROM campaign_announcements
                WHERE campaign_announcements.card_id = lapse.card_id
                  AND campaign_announcements.announced_at >= date_trunc('day', now() AT TIME ZONE cafe.time_zone) AT TIME ZONE cafe.time_zone
+            )
+            -- Notified by an owner's message today: given the offer on a later run (AC 14).
+            AND NOT EXISTS (
+              SELECT 1 FROM card_messages
+               WHERE card_messages.card_id = lapse.card_id
+                 AND card_messages.notify
+                 AND card_messages.created_at >= date_trunc('day', now() AT TIME ZONE cafe.time_zone) AT TIME ZONE cafe.time_zone
             )
           ORDER BY lapse.created_at, lapse.id
           LIMIT ${WIN_BACK_BATCH}::int

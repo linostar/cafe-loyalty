@@ -1,0 +1,109 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { setLookup, withCafe } from "./database.js";
+import { loadCardMessage } from "./messages.js";
+import { createTestDatabase, type TestDatabase } from "./testing/test-database.js";
+
+let testDb: TestDatabase;
+let admin: pg.Client;
+
+beforeAll(async () => {
+  testDb = await createTestDatabase();
+  admin = new pg.Client({ connectionString: testDb.adminUrl });
+  await admin.connect();
+});
+
+afterAll(async () => {
+  await admin.end();
+  await testDb.cleanup();
+});
+
+/** A café (one for each test, as a café has one message for each day), and a card of it opted in to offers now. */
+async function setUp(timeZone = "Asia/Beirut"): Promise<{ cafeId: string; cardId: string }> {
+  const cafeId = randomUUID();
+  const phoneLookup = createHash("sha256").update(randomBytes(32)).digest();
+  const cardId = await withCafe(testDb.app.db, cafeId, async (trx) => {
+    await trx.insertInto("cafes").values({ id: cafeId, name: "Café", time_zone: timeZone }).execute();
+    await setLookup(trx, { secretHash: phoneLookup });
+    const customer = await trx
+      .insertInto("customers")
+      .values({ phone_lookup: phoneLookup, phone_ciphertext: randomBytes(40), phone_key_id: "k1" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const card = await trx
+      .insertInto("cards")
+      .values({ cafe_id: cafeId, customer_id: customer.id, web_secret_hash: createHash("sha256").update(randomBytes(32)).digest(), privacy_accepted_at: new Date() })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    return card.id;
+  });
+  await admin.query("UPDATE app.cards SET offers_opt_in_at = now() WHERE id = $1", [cardId]);
+  return { cafeId, cardId };
+}
+
+/** An owner's message and the card's row for it; `createdAt` (an ISO time) is for the card's row, now when left out. */
+async function addMessage(
+  cafeId: string,
+  cardId: string,
+  body: string,
+  sendDay: string,
+  options: { notify?: boolean; createdAt?: string } = {},
+): Promise<string> {
+  const message = await admin.query<{ id: string }>("INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day) VALUES ($1, $2, $3, $4) RETURNING id", [
+    cafeId,
+    body,
+    randomUUID(),
+    sendDay,
+  ]);
+  const id = message.rows[0]?.id ?? "";
+  await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify, created_at) VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()))", [
+    cafeId,
+    id,
+    cardId,
+    options.notify ?? true,
+    options.createdAt ?? null,
+  ]);
+  return id;
+}
+
+const load = (cafeId: string, cardId: string) => withCafe(testDb.app.db, cafeId, (trx) => loadCardMessage(trx, cardId));
+
+describe("loadCardMessage", () => {
+  it("shows an opted-in card its newest message, and notifies only on the day it was sent", async () => {
+    const { cafeId, cardId } = await setUp();
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    await addMessage(cafeId, cardId, "Open late tonight", "2026-12-01", { createdAt: threeDaysAgo });
+    const second = await addMessage(cafeId, cardId, "Closed on Friday", "2026-12-02");
+    expect(await load(cafeId, cardId)).toMatchObject({ messageId: second, body: "Closed on Friday", mayNotify: true });
+    await admin.query("UPDATE app.card_messages SET created_at = created_at - interval '2 days' WHERE message_id = $1", [second]);
+    expect(await load(cafeId, cardId)).toMatchObject({ messageId: second, mayNotify: false });
+  });
+
+  it("does not notify when the row says so", async () => {
+    const { cafeId, cardId } = await setUp();
+    await addMessage(cafeId, cardId, "Closed on Friday", "2026-12-02", { notify: false });
+    expect((await load(cafeId, cardId))?.mayNotify).toBe(false);
+  });
+
+  it("shows no message to a card that is not opted in, and no notification after offers are turned off and on again", async () => {
+    const { cafeId, cardId } = await setUp();
+    await addMessage(cafeId, cardId, "Closed on Friday", "2026-12-02");
+    await admin.query("UPDATE app.cards SET offers_opt_in_at = NULL WHERE id = $1", [cardId]);
+    expect(await load(cafeId, cardId)).toBeUndefined();
+    await admin.query("UPDATE app.cards SET offers_opt_in_at = now() WHERE id = $1", [cardId]);
+    expect(await load(cafeId, cardId)).toMatchObject({ body: "Closed on Friday", mayNotify: false });
+  });
+
+  it("shows nothing to an opted-in card that has no message", async () => {
+    const { cafeId, cardId } = await setUp();
+    expect(await load(cafeId, cardId)).toBeUndefined();
+  });
+
+  it("gives the send day in the café's time zone, not UTC's", async () => {
+    // At 12:00 UTC it is already 02:00 of the next day at UTC+14.
+    const { cafeId, cardId } = await setUp("Etc/GMT-14");
+    await addMessage(cafeId, cardId, "Closed on Friday", "2026-12-11", { createdAt: "2026-12-10T12:00:00Z" });
+    expect((await load(cafeId, cardId))?.sentDay).toBe("2026-12-11");
+  });
+});

@@ -6,12 +6,14 @@ import {
   GOOGLE_PASS_UPDATE_QUEUE,
   createJobQueue,
   loadCardOffer,
+  startJobQueue,
   verifyCardQr,
   verifyFeedbackToken,
   withCafe,
   type GoogleLoyaltyClass,
   type GoogleLoyaltyObject,
   type GoogleOfferMessage,
+  type PgBoss,
 } from "@cafe-loyalty/db";
 import { createTestDatabase, type TestDatabase } from "@cafe-loyalty/db/testing";
 import { sql } from "kysely";
@@ -23,6 +25,7 @@ import { DeliveryError } from "./delivery.js";
 import { writeGooglePass, type GooglePassSettings } from "./google-passes.js";
 import type { GoogleWallet, SaveResult } from "./google-wallet.js";
 import { PURGE_QUEUE, RESEND_QUEUE, jobQueueTask } from "./jobs.js";
+import { MESSAGES_QUEUE, sendCafeMessages } from "./messages.js";
 import { ANNOUNCE_QUEUE, announceCampaigns } from "./offers.js";
 import { FEEDBACK_QUEUE } from "./feedback.js";
 import { WIN_BACK_QUEUE, runWinBack } from "./win-back.js";
@@ -322,6 +325,7 @@ describe("job queue", () => {
         { name: PURGE_QUEUE, cron: "17 * * * *" },
         { name: FEEDBACK_QUEUE, cron: "9,24,39,54 * * * *" },
         { name: RESEND_QUEUE, cron: "4,19,34,49 * * * *" },
+        { name: MESSAGES_QUEUE, cron: "2-57/5 * * * *" },
         { name: WIN_BACK_QUEUE, cron: "41 * * * *" },
       ]);
       // What the schedule sends every hour, picked up by the worker's own handler.
@@ -798,6 +802,107 @@ describe("job queue", () => {
     }
   });
 
+  /**
+   * A Google pass whose card was opted in an hour ago and was sent the café's message now. The pass was saved an hour
+   * ago, or after the message when `savedAfter`; `appleOnDevice` gives the card an Apple pass on a phone; a `cardEpoch`
+   * other than 1 makes the pass one of an earlier epoch.
+   */
+  async function messagedGooglePass({ notify = true, savedAfter = false, appleOnDevice = false, cardEpoch = 1 } = {}) {
+    const pass = await googlePass({ cardEpoch });
+    await admin.query("UPDATE app.cards SET offers_opt_in_at = now() - interval '1 hour' WHERE id = $1", [pass.cardId]);
+    await admin.query(`UPDATE app.google_passes SET created_at = now() + interval '${savedAfter ? "1 second" : "-1 hour"}' WHERE id = $1`, [pass.passId]);
+    if (appleOnDevice) {
+      const applePassId = randomUUID();
+      await admin.query("INSERT INTO app.apple_passes (id, cafe_id, card_id, epoch, auth_token_hash, layout_version, delivered_xid) VALUES ($1, $2, $3, 1, $4, $5, pg_current_xact_id())", [
+        applePassId,
+        pass.cafeId,
+        pass.cardId,
+        randomBytes(32),
+        APPLE_PASS_LAYOUT_VERSION,
+      ]);
+      await admin.query("INSERT INTO app.apple_pass_registrations (cafe_id, pass_id, device_library_hash, push_token) VALUES ($1, $2, $3, $4)", [
+        pass.cafeId,
+        applePassId,
+        randomBytes(32),
+        randomBytes(32).toString("hex"),
+      ]);
+    }
+    const { rows } = await admin.query<{ id: string }>("INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day) VALUES ($1, 'Closed on Friday', $2, current_date) RETURNING id", [
+      pass.cafeId,
+      randomUUID(),
+    ]);
+    const messageId = rows[0]?.id ?? "missing";
+    await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, $4)", [pass.cafeId, messageId, pass.cardId, notify]);
+    return { ...pass, messageId };
+  }
+
+  it("notifies a Google pass once for a message, also when the job runs again", async () => {
+    const { cafeId, passId, messageId } = await messagedGooglePass();
+    const wallet = new FakeGoogleWallet();
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    await write();
+    expect(wallet.saved.at(-1)?.message).toMatchObject({ id: `message-${messageId}`, messageType: "TEXT_AND_NOTIFY" });
+    expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
+    await write();
+    expect(wallet.saved.at(-1)?.message).toBeUndefined();
+    expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
+  });
+
+  it("shows a message silently on a Google pass when the row does not notify, when the pass was saved after it, or when the Apple pass is on a device", async () => {
+    const cases = [{ notify: false }, { savedAfter: true }, { appleOnDevice: true }];
+    for (const options of cases) {
+      const { cafeId, passId } = await messagedGooglePass(options);
+      const wallet = new FakeGoogleWallet();
+      await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+      expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message"), JSON.stringify(options)).toBe(true);
+      expect(wallet.saved.at(-1)?.message, JSON.stringify(options)).toBeUndefined();
+    }
+  });
+
+  it("marks the pass as told before the write, so a failed write is not notified again on the retry", async () => {
+    const { cafeId, passId, messageId } = await messagedGooglePass();
+    const wallet = new FakeGoogleWallet();
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) });
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, logger, { cafeId, passId });
+    wallet.answer = new DeliveryError("fake failure", "google_500");
+    await expect(write()).rejects.toThrow();
+    expect(wallet.saved[0]?.message).toMatchObject({ id: `message-${messageId}` });
+    expect(lines).toContainEqual(expect.objectContaining({ level: 40, msg: "google message notification may not have been sent: the write failed", message: messageId }));
+    wallet.answer = "updated";
+    await write();
+    expect(wallet.saved.at(-1)?.message).toBeUndefined();
+  });
+
+  const messageNotifiedAt = async (passId: string) =>
+    (await admin.query<{ message_notified_at: Date | null }>("SELECT message_notified_at FROM app.google_passes WHERE id = $1", [passId])).rows[0]?.message_notified_at;
+
+  it("lets an offer that notifies win over the message in the same Google write, so the card is told once that day (AC 14)", async () => {
+    const { cafeId, cardId, passId, messageId } = await messagedGooglePass();
+    // A campaign announced to the card today, after its pass was saved: its write would notify too.
+    const running = await campaign(cafeId, "Afternoon", 0, 1440);
+    await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id, announced_at) VALUES ($1, $2, $3, now())", [cafeId, running, cardId]);
+    const wallet = new FakeGoogleWallet();
+    await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    expect(wallet.saved).toHaveLength(1);
+    expect(wallet.saved[0]?.message).toMatchObject({ id: `offer-${running}`, messageType: "TEXT_AND_NOTIFY" });
+    // Both show; only the offer notifies, and the message is not recorded as told, as it was not.
+    expect(wallet.saved[0]?.object.textModulesData.map((module) => module.id)).toEqual(expect.arrayContaining(["offer", "message"]));
+    expect(await messageNotifiedAt(passId)).toBeNull();
+    expect(JSON.stringify(wallet.saved[0]?.message)).not.toContain(messageId);
+  });
+
+  it("writes an earlier epoch's Google pass INACTIVE with no message, and never notifies it of one", async () => {
+    const { cafeId, passId } = await messagedGooglePass({ cardEpoch: 2 });
+    const wallet = new FakeGoogleWallet();
+    await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    expect(wallet.saved).toHaveLength(1);
+    expect(wallet.saved[0]?.object.state).toBe("INACTIVE");
+    expect(wallet.saved[0]?.object.textModulesData.map((module) => module.id)).not.toContain("message");
+    expect(wallet.saved[0]?.message).toBeUndefined();
+    expect(await messageNotifiedAt(passId)).toBeNull();
+  });
+
   it("counts the day in the café's time zone, not UTC's, for the daily cap and for notifying (AC 14)", async () => {
     const { cafeId } = await cafeAtDaytime();
     const earlier = await campaign(cafeId, "Morning", 0, 1440);
@@ -1227,6 +1332,219 @@ describe("feedback requests", () => {
       expect(await requests(cafeId)).toHaveLength(3);
     } finally {
       await task.stop();
+    }
+  });
+});
+
+describe("café messages", () => {
+  const silent = pino({ level: "silent" });
+  let boss: PgBoss;
+
+  beforeAll(async () => {
+    // Messages other tests of this file left waiting would be sent, and counted, by these runs.
+    await admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE finished_at IS NULL");
+    // Send-only, with no workers and no schedules: the runs below are the only ones, and the passes' jobs stay queued.
+    boss = createJobQueue(db.appUrl, silent, { applicationName: "messages-test", maxConnections: 2, sendOnly: true });
+    await startJobQueue(boss);
+  });
+
+  afterAll(async () => {
+    await boss.stop();
+  });
+
+  /** A waiting message whose send day is the café's today plus `days`. */
+  async function cafeMessage(cafeId: string, body: string, days = 0): Promise<string> {
+    const { rows } = await admin.query<{ id: string }>(
+      `INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day)
+       SELECT $1::uuid, $2::text, gen_random_uuid(), (now() AT TIME ZONE time_zone)::date + $3::int FROM app.cafes WHERE id = $1::uuid RETURNING id`,
+      [cafeId, body, days],
+    );
+    return rows[0]?.id ?? "missing";
+  }
+
+  /** The message's rows, in the order of the card ids (the order the job takes the cards in). */
+  const rowsOf = async (messageId: string) =>
+    (await admin.query<{ card_id: string; notify: boolean }>("SELECT card_id, notify FROM app.card_messages WHERE message_id = $1 ORDER BY card_id", [messageId])).rows;
+
+  const byCard = (rows: { card_id: string; notify: boolean }[]) => rows.sort((first, second) => (first.card_id < second.card_id ? -1 : 1));
+
+  const messageRow = async (messageId: string) =>
+    (await admin.query<{ finished_at: Date | null; recipients: number | null; notified: number | null }>("SELECT finished_at, recipients, notified FROM app.cafe_messages WHERE id = $1", [messageId]))
+      .rows[0];
+
+  const send = () => sendCafeMessages(boss, db.app.db, silent);
+
+  it("sends a due message once to each opted-in card, stores the counts and queues the passes", async () => {
+    const cafeId = await cafeAtHour(12, null);
+    const a = await offerCard(cafeId, { passes: true });
+    const b = await offerCard(cafeId);
+    await offerCard(cafeId, { optedIn: false });
+    const messageId = await cafeMessage(cafeId, "Closed on Friday");
+    expect(await send()).toMatchObject({ messages: 1, cards: 2 });
+    expect(await rowsOf(messageId)).toEqual(
+      byCard([
+        { card_id: a.cardId, notify: true },
+        { card_id: b.cardId, notify: true },
+      ]),
+    );
+    // Only a has a pass on a device: Google's, and Apple's with a registration.
+    expect(await messageRow(messageId)).toMatchObject({ recipients: 1, notified: 1 });
+    expect((await messageRow(messageId))?.finished_at).not.toBeNull();
+    // A second run changes nothing: no second notification for one send.
+    expect(await send()).toMatchObject({ messages: 0, cards: 0 });
+    expect(await rowsOf(messageId)).toHaveLength(2);
+    // The passes of card a were marked changed and each has a waiting job.
+    expect(await deliveryState("apple_passes", a.applePassId)).toMatchObject({ delivered: false });
+    expect(await deliveryState("google_passes", a.googlePassId)).toMatchObject({ delivered: false });
+    const jobs = await admin.query<{ name: string }>("SELECT name FROM pgboss.job WHERE data->>'passId' = ANY($1) ORDER BY name", [[a.applePassId, a.googlePassId]]);
+    expect(jobs.rows.map((job) => job.name)).toEqual([APPLE_PASS_UPDATE_QUEUE, GOOGLE_PASS_UPDATE_QUEUE].sort());
+  });
+
+  it("waits outside 10:00 to 20:00 café time and for a send day that has not come", async () => {
+    const night = await cafeAtHour(21, null);
+    // 08:00, not 09:00: an hour from 10:00, so the UTC hour turning during the run cannot bring it into the hours.
+    const early = await cafeAtHour(8, null);
+    const day = await cafeAtHour(12, null);
+    const messages = [await cafeMessage(night, "Tonight"), await cafeMessage(early, "Early"), await cafeMessage(day, "Tomorrow", 1)];
+    try {
+      for (const cafeId of [night, early, day]) {
+        await offerCard(cafeId);
+      }
+      await send();
+      for (const id of messages) {
+        expect(await rowsOf(id)).toEqual([]);
+        expect((await messageRow(id))?.finished_at).toBeNull();
+      }
+    } finally {
+      // A café's hour can turn within the run of this file: leave nothing for a later run to send.
+      await admin.query("DELETE FROM app.cafe_messages WHERE id = ANY($1)", [messages]);
+    }
+  });
+
+  it("does not notify a card that was told of a campaign, given a welcome-back offer or notified today (AC 14)", async () => {
+    const cafeId = await cafeAtHour(12);
+    const running = await campaign(cafeId, "Morning", 0, 1440);
+    const x = await offerCard(cafeId);
+    const y = await offerCard(cafeId);
+    const w = await offerCard(cafeId);
+    const z = await offerCard(cafeId);
+    await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id) VALUES ($1, $2, $3)", [cafeId, running, x.cardId]);
+    await admin.query(
+      `INSERT INTO app.card_lapses (cafe_id, card_id, last_visit_at, offered_at, discount_kind, discount_value, min_margin_percent, expires_at, closed_at)
+       VALUES ($1, $2, now() - interval '40 days', now() - interval '1 minute', 'percent', 20, 30, now() + interval '14 days', now())`,
+      [cafeId, y.cardId],
+    );
+    // Notified earlier today by the message of the day before, which went out late and is done.
+    const earlier = await cafeMessage(cafeId, "Yesterday's", -1);
+    await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, true)", [cafeId, earlier, w.cardId]);
+    await admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE id = $1", [earlier]);
+    const messageId = await cafeMessage(cafeId, "Today's");
+    expect(await send()).toMatchObject({ messages: 1, cards: 4 });
+    expect(await rowsOf(messageId)).toEqual(
+      byCard([
+        { card_id: x.cardId, notify: false },
+        { card_id: y.cardId, notify: false },
+        { card_id: w.cardId, notify: false },
+        { card_id: z.cardId, notify: true },
+      ]),
+    );
+  });
+
+  it("keeps campaigns and welcome-back offers from a card that got a notifying message today, until the next day (AC 14)", async () => {
+    const cafeId = await cafeAtHour(12);
+    const running = await campaign(cafeId, "Morning", 0, 1440);
+    // z lapsed (3 visits 10 days apart, the last 40 days ago); q did not.
+    const z = await offerCard(cafeId);
+    const q = await offerCard(cafeId);
+    await visited(cafeId, z.cardId, [60, 50, 40]);
+    const messageId = await cafeMessage(cafeId, "Closed on Friday");
+    expect(await send()).toMatchObject({ messages: 1, cards: 2 });
+    expect(await rowsOf(messageId)).toEqual(
+      byCard([
+        { card_id: z.cardId, notify: true },
+        { card_id: q.cardId, notify: true },
+      ]),
+    );
+    // Today neither job gives the notified cards anything: the lapse is recorded, with no offer.
+    await announceCampaigns(boss, db.app.db, silent);
+    await runWinBack(boss, db.app.db, silent);
+    expect(await announcements(cafeId)).toEqual([]);
+    expect(await lapses(cafeId)).toEqual([`${z.cardId} none`]);
+    // The next day: the lapsed card is given the offer, the other is told of the campaign (the open offer keeps z from it).
+    await admin.query("UPDATE app.card_messages SET created_at = created_at - interval '2 days' WHERE cafe_id = $1", [cafeId]);
+    await runWinBack(boss, db.app.db, silent);
+    await announceCampaigns(boss, db.app.db, silent);
+    expect(await lapses(cafeId)).toEqual([`${z.cardId} offered`]);
+    expect(await announcements(cafeId)).toEqual([`${q.cardId} ${running}`]);
+  });
+
+  it("finishes a message for a café with no card in the audience, with 0 cards reached", async () => {
+    const cafeId = await cafeAtHour(12, null);
+    await offerCard(cafeId, { optedIn: false });
+    const messageId = await cafeMessage(cafeId, "Nobody listens");
+    expect(await send()).toMatchObject({ messages: 1, cards: 0 });
+    expect(await rowsOf(messageId)).toEqual([]);
+    expect(await messageRow(messageId)).toMatchObject({ recipients: 0, notified: 0 });
+    expect((await messageRow(messageId))?.finished_at).not.toBeNull();
+  });
+
+  it("takes more than one batch in one run", async () => {
+    const cafeId = await cafeAtHour(12, null);
+    await admin.query(
+      `INSERT INTO app.cards (id, cafe_id, web_secret_hash, privacy_accepted_at, offers_opt_in_at)
+       SELECT gen_random_uuid(), $1, sha256(gen_random_uuid()::text::bytea), now(), now() FROM generate_series(1, 501)`,
+      [cafeId],
+    );
+    const messageId = await cafeMessage(cafeId, "For everyone");
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) });
+    expect(await sendCafeMessages(boss, db.app.db, logger)).toMatchObject({ messages: 1, cards: 501 });
+    expect(await rowsOf(messageId)).toHaveLength(501);
+    expect((await messageRow(messageId))?.finished_at).not.toBeNull();
+    expect(lines.filter((line) => line.msg === "café message sent" && line.cafeId === cafeId).map((line) => ({ cards: line.cards, finished: line.finished }))).toEqual([
+      { cards: 500, finished: false },
+      { cards: 1, finished: true },
+    ]);
+  });
+
+  it("keeps the stored counts when a card is deleted later, and deletes the card's rows", async () => {
+    const cafeId = await cafeAtHour(12, null);
+    const a = await offerCard(cafeId, { passes: true });
+    const b = await offerCard(cafeId);
+    const messageId = await cafeMessage(cafeId, "Closed on Friday");
+    await send();
+    expect(await messageRow(messageId)).toMatchObject({ recipients: 1, notified: 1 });
+    await admin.query("DELETE FROM app.cards WHERE id = $1", [a.cardId]);
+    expect(await rowsOf(messageId)).toEqual([{ card_id: b.cardId, notify: true }]);
+    expect(await messageRow(messageId)).toMatchObject({ recipients: 1, notified: 1 });
+  });
+
+  it("sends the other cafés' messages when one café fails, then fails the run for a retry", async () => {
+    const broken = await cafeAtHour(12, null);
+    await offerCard(broken);
+    const brokenMessage = await cafeMessage(broken, "Refused");
+    // Made later, so listed after the broken café.
+    const working = await cafeAtHour(12, null);
+    const card = await offerCard(working);
+    const workingMessage = await cafeMessage(working, "Sent");
+    await admin.query("CREATE FUNCTION app.test_refuse_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$");
+    await admin.query(
+      `CREATE TRIGGER test_refuse_message BEFORE INSERT ON app.card_messages FOR EACH ROW WHEN (NEW.cafe_id = '${broken}') EXECUTE FUNCTION app.test_refuse_message()`,
+    );
+    const lines: Record<string, unknown>[] = [];
+    const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) });
+    try {
+      await expect(sendCafeMessages(boss, db.app.db, logger)).rejects.toBeInstanceOf(AggregateError);
+      expect(await rowsOf(workingMessage)).toEqual([{ card_id: card.cardId, notify: true }]);
+      expect((await messageRow(workingMessage))?.finished_at).not.toBeNull();
+      expect(await rowsOf(brokenMessage)).toEqual([]);
+      expect((await messageRow(brokenMessage))?.finished_at).toBeNull();
+      expect(lines).toContainEqual(expect.objectContaining({ msg: "café message send failed", cafeId: broken }));
+      expect(lines.filter((line) => line.msg === "café message sent" && line.cafeId === broken)).toEqual([]);
+    } finally {
+      await admin.query("DROP TRIGGER test_refuse_message ON app.card_messages");
+      await admin.query("DROP FUNCTION app.test_refuse_message()");
+      await admin.query("DELETE FROM app.cafe_messages WHERE id = $1", [brokenMessage]);
     }
   });
 });

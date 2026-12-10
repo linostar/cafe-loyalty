@@ -22,6 +22,7 @@ const SIGNED_IN = {
   "GET /api/cafe/visit-hours": reply(200, visitHours(Array.from({ length: 7 }, () => Array.from({ length: 24 }, (_, hour) => 100 + hour)))),
   "GET /api/cafe/join": reply(200, { joinUrl: "https://card.example.test/join/0123456789abcdef0123456789abcdef" }),
   "GET /api/campaigns": reply(200, { running: [], ended: [] }),
+  "GET /api/notifications": reply(200, { items: [], total: 0, page: 1, pageSize: 20, audience: 0, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null }),
   "GET /api/staff": reply(200, { staff: [{ id: "9c1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Rami", revoked: false, createdAt: "2026-09-01T08:00:00.000Z" }] }),
   "GET /api/devices": reply(200, {
     devices: [{ id: "ad1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Front counter", revoked: false, pairedAt: "2026-09-01T08:00:00.000Z", lastSeenAt: "2026-10-09T07:40:00.000Z" }],
@@ -45,7 +46,7 @@ const SIGNED_IN = {
   }),
 };
 
-for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"]) {
+for (const path of ["/", "/cafe", "/campaigns", "/notifications", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"]) {
   test(`works in Arabic at ${path}`, async ({ page }) => {
     await mockApi(page, SIGNED_IN);
     await page.goto(path);
