@@ -1,0 +1,56 @@
+import { z } from "zod";
+import { apiText } from "./api-messages.js";
+
+/** The longest message the owner can send; the database checks the same limit on its characters, and JavaScript counts an emoji as 2, never fewer. */
+export const NOTIFICATION_MAX_LENGTH = 150;
+
+/** The Push notifications page lists this many messages a page, newest first. */
+export const NOTIFICATIONS_PAGE_SIZE = 20;
+
+/** The owner's message to the customers' wallet passes (`POST /api/notifications`). */
+export const notificationCreateSchema = z.object({
+  text: z.string().trim().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters.")),
+});
+
+/** `GET /api/notifications?page=`. */
+export const notificationsQuerySchema = z.object({
+  page: z.coerce
+    .number()
+    .int(apiText("Use a page number from the list."))
+    .min(1, apiText("Use a page number from the list."))
+    .max(100_000, apiText("Use a page number from the list."))
+    .default(1),
+});
+
+export const notificationSchema = z.object({
+  id: z.uuid(),
+  text: z.string(),
+  /** waiting: no card has it yet. sending: some cards have it. sent: finished. */
+  state: z.enum(["waiting", "sending", "sent"]),
+  /** The café-local day it goes out (YYYY-MM-DD). */
+  sendDay: z.iso.date(),
+  /** The time of its first card_messages row (finished_at when no row is left); null while waiting. */
+  sentAt: z.iso.datetime({ offset: false }).nullable(),
+  /** Null until sent. */
+  recipients: z.int().min(0).nullable(),
+  notified: z.int().min(0).nullable(),
+});
+
+/** A page of the messages, newest first, with what the owner needs to know before sending the next. */
+export const notificationsPageSchema = z.object({
+  items: z.array(notificationSchema),
+  total: z.int().min(0),
+  page: z.int().min(1),
+  pageSize: z.int().min(1),
+  /** Cards opted in to offers now. */
+  audience: z.int().min(0),
+  timeZone: z.string(),
+  /** Why the owner cannot send now. */
+  blocked: z.enum(["none", "sent_for_day", "suspended"]),
+  /** When blocked is "sent_for_day": 20:00 café time on the taken send day, when the next send day opens. Otherwise null. */
+  nextSendAt: z.iso.datetime({ offset: false }).nullable(),
+});
+
+export type NotificationCreate = z.output<typeof notificationCreateSchema>;
+export type Notification = z.output<typeof notificationSchema>;
+export type NotificationsPage = z.output<typeof notificationsPageSchema>;
