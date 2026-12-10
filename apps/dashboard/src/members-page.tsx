@@ -24,6 +24,7 @@ const AR = {
   "No name given": "لا اسم",
   "Not shared": "غير مُشارَك",
   None: "لا يوجد",
+  "Number not linked: another card here uses it.": "الرقم غير مرتبط: تستخدمه بطاقة أخرى هنا.",
   "Customers, page {page} of {pages}": "الزبائن، الصفحة {page} من {pages}",
   "No customers yet. People who sign up with your café's QR code appear here.": "لا زبائن بعد. يظهر هنا من يسجّلون برمز QR الخاص بمقهاك.",
   "No customers match this search.": "لا زبائن يطابقون هذا البحث.",
@@ -85,7 +86,7 @@ function Row({ member, pending, onConfirm, onDelete }: { member: Member; pending
     <tr>
       <td data-label={t("Name")}>{member.name === null ? t("No name given") : <bdi>{member.name}</bdi>}</td>
       <td data-label={t("Mobile number")}>
-        {!member.contactShared ? t("Not shared") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}
+        {!member.contactShared ? t("Not shared") : member.phoneWaiting ? t("Number not linked: another card here uses it.") : member.phone === null ? t("None") : <bdi dir="ltr">{member.phone}</bdi>}
         {member.phoneDisputedAt === null ? null : (
           <span className="member-dispute">
             <span className="badge badge-warning">{t("Number disputed since {date}", { date: dateFormat(lang, { dateStyle: "medium" }).format(new Date(member.phoneDisputedAt)) })}</span>

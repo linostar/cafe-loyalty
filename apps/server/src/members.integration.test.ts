@@ -3,6 +3,7 @@ import { MEMBERS_PAGE_SIZE, type MembersPage } from "@cafe-loyalty/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
 import { encryptCardEmails } from "./card-emails.js";
+import { hashToken } from "./credentials.js";
 import { emailLookup } from "./customer-crypto.js";
 import { MEMBER_DELETIONS_PER_HOUR } from "./members-routes.js";
 import { setOperatorPassword } from "./operators.js";
@@ -73,9 +74,9 @@ describe("the Members page", () => {
     // The search it answers, as trimmed, so the page knows which request a result is for.
     expect(pageOf(await app.asOwner({ query: "  rana ", page: 1 })).query).toBe("rana");
     expect(page.items).toEqual([
-      { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
-      { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
-      { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, phoneDisputedAt: null, joinedAt: expect.any(String) as string },
+      { cardId: app.rana, name: "Rana Haddad", phone: app.phones.rana, email: "rana@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, phoneWaiting: false, joinedAt: expect.any(String) as string },
+      { cardId: app.omar, name: "Omar Khoury", phone: app.phones.omar, email: "omar_k@example.com", contactShared: true, stamps: 0, phoneDisputedAt: null, phoneWaiting: false, joinedAt: expect.any(String) as string },
+      { cardId: app.older, name: "Layla Saad", phone: null, email: null, contactShared: false, stamps: 0, phoneDisputedAt: null, phoneWaiting: false, joinedAt: expect.any(String) as string },
     ]);
   });
 
@@ -340,5 +341,122 @@ describe("the Members page", () => {
     expect((await app.asOwner({ page: 0 })).statusCode).toBe(400);
     expect((await app.asOwner({ page: 1.5 })).statusCode).toBe(400);
     expect((await app.asOwner({ query: "x".repeat(255), page: 1 })).statusCode).toBe(400);
+  });
+});
+
+describe("a card that waits for a number another card here uses", () => {
+  type App = Awaited<ReturnType<typeof membersApp>>;
+  interface Card {
+    cardId: string;
+    secret: string;
+  }
+  const formBody = (fields: Record<string, string>) => ({ headers: { "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(fields).toString() });
+
+  /** A signup on the café's page, as a customer makes it: the card it made, found by the secret in the redirect. */
+  async function join(app: App, phone: string, notice: "1" | "2" = "2"): Promise<Card> {
+    const link = await app.app.inject({ method: "GET", url: "/api/cafe/join", headers: withCookie(app.owner.session) });
+    const code = /\/join\/([0-9a-f]{32})$/.exec(link.json<{ joinUrl: string }>().joinUrl)?.[1] ?? "missing";
+    const response = await app.app.inject({ method: "POST", url: `/join/${code}`, ...formBody({ name: "Waiting Test", phone: spaced(phone), privacy: "yes", notice, lang: "en" }) });
+    expect(response.statusCode).toBe(303);
+    const secret = /^\/c\/([A-Za-z0-9_-]{43})\?/.exec(String(response.headers.location))?.[1] ?? "missing";
+    const { rows } = await context.admin.query<{ id: string }>("SELECT id FROM app.cards WHERE web_secret_hash = $1", [hashToken(secret)]);
+    return { cardId: rows[0]?.id ?? "missing", secret };
+  }
+
+  const state = async (cardId: string) =>
+    (await context.admin.query<{ customer_id: string | null; claimed_customer_id: string | null; phone_disputed_at: Date | null }>("SELECT customer_id, claimed_customer_id, phone_disputed_at FROM app.cards WHERE id = $1", [cardId])).rows[0];
+  const listed = async (app: App, cardId: string) => pageOf(await app.asOwner({ page: 1 })).items.find((item) => item.cardId === cardId);
+  const customerExists = async (customerId: string | null | undefined) => (await context.admin.query("SELECT 1 FROM app.customers WHERE id = $1", [customerId])).rowCount === 1;
+  const linkedAudits = async (cafeId: string) =>
+    (await context.admin.query<{ entity_id: string }>("SELECT actor_type, actor_id, entity_type, entity_id, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.phone_linked' ORDER BY id", [cafeId])).rows;
+  const deleteAsOwner = (app: App, cardId: string) => app.app.inject({ method: "DELETE", url: `/api/members/${cardId}`, headers: withCookie(app.owner.session), payload: {} });
+  const deleteAsCustomer = (app: App, secret: string) => app.app.inject({ method: "POST", url: `/c/${secret}/delete`, ...formBody({ confirm: "yes", lang: "en" }) });
+
+  it("is stored by the second signup with a taken number, and listed as waiting, with no number, while the number's card shows its number", async () => {
+    const app = await membersApp();
+    const phone = newNumber("70");
+    const first = await join(app, phone);
+    const second = await join(app, phone);
+    const customerId = (await state(first.cardId))?.customer_id;
+    expect(customerId).toEqual(expect.any(String));
+    expect(await state(second.cardId)).toMatchObject({ customer_id: null, claimed_customer_id: customerId });
+    expect(await state(first.cardId)).toMatchObject({ claimed_customer_id: null });
+    expect(await listed(app, second.cardId)).toMatchObject({ phone: null, phoneWaiting: true });
+    expect(await listed(app, first.cardId)).toMatchObject({ phone, phoneWaiting: false, phoneDisputedAt: expect.any(String) as string });
+    // The operator's page lists it the same way.
+    const operatorItems = pageOf(await app.asOperator(app.owner.cafeId, { page: 1 })).items;
+    expect(operatorItems.find((item) => item.cardId === second.cardId)).toMatchObject({ phone: null, phoneWaiting: true });
+    // A card has a number or a claim, never both.
+    await expect(context.admin.query("UPDATE app.cards SET claimed_customer_id = $2 WHERE id = $1", [first.cardId, customerId])).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it.each([
+    ["the owner deletes the number's card", (app: App, card: Card) => deleteAsOwner(app, card.cardId)],
+    ["the customer deletes their own card", (app: App, card: Card) => deleteAsCustomer(app, card.secret)],
+  ] as const)("gives the number to the waiting card when %s, and audits it without personal data", async (_name, remove) => {
+    const app = await membersApp();
+    const phone = newNumber("70");
+    const first = await join(app, phone);
+    const waiting = await join(app, phone);
+    const customerId = (await state(first.cardId))?.customer_id;
+    expect((await remove(app, first)).statusCode).toBeLessThan(300);
+    expect(await state(first.cardId)).toBeUndefined();
+    expect(await state(waiting.cardId)).toEqual({ customer_id: customerId, claimed_customer_id: null, phone_disputed_at: null });
+    expect(await listed(app, waiting.cardId)).toMatchObject({ phone, phoneWaiting: false, phoneDisputedAt: null });
+    expect(await customerExists(customerId)).toBe(true);
+    const audits = await linkedAudits(app.owner.cafeId);
+    expect(audits).toEqual([{ actor_type: "system", actor_id: null, entity_type: "card", entity_id: waiting.cardId, changes: { source: "card_deleted" } }]);
+    expect(JSON.stringify(audits)).not.toMatch(/\+961|Waiting Test/);
+  });
+
+  it("gives the number to the oldest of two waiting cards, marks it disputed, and leaves the other waiting", async () => {
+    const app = await membersApp();
+    const phone = newNumber("71");
+    const first = await join(app, phone);
+    const older = await join(app, phone);
+    const newer = await join(app, phone);
+    const customerId = (await state(first.cardId))?.customer_id;
+    expect((await deleteAsOwner(app, first.cardId)).statusCode).toBe(204);
+    expect(await state(older.cardId)).toMatchObject({ customer_id: customerId, claimed_customer_id: null, phone_disputed_at: expect.any(Date) as Date });
+    expect(await state(newer.cardId)).toEqual({ customer_id: null, claimed_customer_id: customerId, phone_disputed_at: null });
+    expect(await listed(app, older.cardId)).toMatchObject({ phone, phoneWaiting: false, phoneDisputedAt: expect.any(String) as string });
+    expect(await listed(app, newer.cardId)).toMatchObject({ phone: null, phoneWaiting: true });
+    // The number's new card goes too: the last waiting card takes it, with no dispute left.
+    expect((await deleteAsOwner(app, older.cardId)).statusCode).toBe(204);
+    expect(await state(newer.cardId)).toEqual({ customer_id: customerId, claimed_customer_id: null, phone_disputed_at: null });
+    expect((await linkedAudits(app.owner.cafeId)).map((row) => row.entity_id)).toEqual([older.cardId, newer.cardId]);
+  });
+
+  it("keeps the number while the number's card remains when a waiting card is deleted, and deletes it with the last card or claim", async () => {
+    const app = await membersApp();
+    const phone = newNumber("76");
+    const first = await join(app, phone);
+    const waiting = await join(app, phone);
+    const customerId = (await state(first.cardId))?.customer_id;
+    expect((await deleteAsOwner(app, waiting.cardId)).statusCode).toBe(204);
+    expect(await customerExists(customerId)).toBe(true);
+    expect(await state(first.cardId)).toMatchObject({ customer_id: customerId });
+    expect((await deleteAsOwner(app, first.cardId)).statusCode).toBe(204);
+    expect(await customerExists(customerId)).toBe(false);
+
+    // A claim alone keeps the number (the number's card deleted outside the app, here), and the waiting card's deletion removes it.
+    const otherPhone = newNumber("76");
+    const lost = await join(app, otherPhone);
+    const alone = await join(app, otherPhone);
+    const otherCustomer = (await state(lost.cardId))?.customer_id;
+    await context.admin.query("DELETE FROM app.cards WHERE id = $1", [lost.cardId]);
+    expect(await customerExists(otherCustomer)).toBe(true);
+    await expect(context.admin.query("DELETE FROM app.customers WHERE id = $1", [otherCustomer])).rejects.toMatchObject({ code: "23001" });
+    expect((await deleteAsOwner(app, alone.cardId)).statusCode).toBe(204);
+    expect(await customerExists(otherCustomer)).toBe(false);
+  });
+
+  it("is not shown as waiting for a holder who accepted notice 1, whose number the café is not told about", async () => {
+    const app = await membersApp();
+    const phone = newNumber("70");
+    await join(app, phone);
+    const holder = await join(app, phone, "1");
+    expect(await state(holder.cardId)).toMatchObject({ customer_id: null, claimed_customer_id: expect.any(String) as string });
+    expect(await listed(app, holder.cardId)).toMatchObject({ phone: null, phoneWaiting: false, contactShared: false });
   });
 });
