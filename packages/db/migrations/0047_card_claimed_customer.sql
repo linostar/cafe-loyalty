@@ -7,17 +7,23 @@
 --
 -- The previous release (still running during a deploy, and again after a rollback) never sets a claim and never links
 -- a waiting card. Its customer delete, when a claim is left, is refused by the foreign key with the same error as for a
--- card, which its existing handler (deleteCard) rolls back to its savepoint. Runs as cl_owner with search_path = app.
+-- card, which its existing handler (deleteCard) rolls back to its savepoint. It also returns early when it deletes a
+-- card that has only a claim, so a number whose last reference was that claim stays stored, with no card or claim.
+-- Runs as cl_owner with search_path = app.
 
-ALTER TABLE cards ADD COLUMN claimed_customer_id uuid REFERENCES customers (id) ON DELETE RESTRICT;
+ALTER TABLE cards ADD COLUMN claimed_customer_id uuid;
 
--- Added NOT VALID (no scan under this lock; new and changed rows are checked at once) and validated by 0048 under a
--- lock that lets writes through.
+-- The foreign key and the CHECK are added NOT VALID (no scan of cards, which a foreign key added with the column would
+-- do under the heaviest lock; new and changed rows are checked at once) and validated by 0048 under a lock that lets
+-- writes through.
+ALTER TABLE cards
+  ADD CONSTRAINT cards_claimed_customer_fkey FOREIGN KEY (claimed_customer_id) REFERENCES customers (id) ON DELETE RESTRICT NOT VALID;
 ALTER TABLE cards
   ADD CONSTRAINT cards_customer_or_claim CHECK (customer_id IS NULL OR claimed_customer_id IS NULL) NOT VALID;
 
 -- Serves "the cards of this café that claim this customer, oldest first" (deleteCard) and the foreign key's check when
--- a customer is deleted.
+-- a customer is deleted. A plain build, which blocks writes to cards while it runs: acceptable, as the table is small
+-- today and the column is empty. A busy table builds it as 0021 does (-- transaction: none, CREATE INDEX CONCURRENTLY).
 CREATE INDEX cards_claimed_customer_idx ON cards (claimed_customer_id, cafe_id, created_at, id) WHERE claimed_customer_id IS NOT NULL;
 
 -- 0004's table-wide INSERT covers the new column at signup; deleteCard links a waiting card (customer_id, the claim and

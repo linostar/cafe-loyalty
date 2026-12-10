@@ -17,7 +17,8 @@ const BY_CUSTOMER: CardDeleter = { actorType: "system", actorId: null, source: "
  * number until the owner confirms it (members-routes.ts). Audited, without personal data.
  */
 async function linkWaitingCard(trx: Transaction<Database>, cafeId: string, customerId: string): Promise<void> {
-  // Two rows tell whether another card keeps waiting. Locked, so a concurrent change to them waits for this one.
+  // Two rows tell whether another card keeps waiting. Locked, so a concurrent deletion or stamp of them waits for this
+  // one; a concurrent signup is not held back by these locks (it locks the number's card first, see customer-pages.ts).
   const [next, other] = await trx
     .selectFrom("cards")
     .select("id")
@@ -45,9 +46,12 @@ async function linkWaitingCard(trx: Transaction<Database>, cafeId: string, custo
  * customer too (AC 9). Inside the card's café (withCafe). The one deletion there is: the customer's own, and the owner's
  * and the operator's from the Members pages, which differ only in the audit entry's actor and `source`.
  * A card with a number (customer_id) first hands it to the oldest card here that waits for it (linkWaitingCard). A card
- * that waits (claimed_customer_id) has no number of its own, and its customer is tried the same way. Both ids are read
- * from the row deleted, not from the caller's copy: a recovery link deleting two cards of one café may have linked the
- * second since the caller read it.
+ * that waits (claimed_customer_id) has no number of its own, and its customer is tried the same way, unless the number's
+ * card is still in this café: the foreign key would refuse the delete, and its check would wait for that card's
+ * deletion, which may in turn wait for this one (linkWaitingCard locks the waiting cards), a deadlock. A plain read, with
+ * no lock, sees that card also while another transaction is deleting it; that transaction then deletes the customer
+ * itself, as it finds no waiting card left. Both ids are read from the row deleted, not from the caller's copy: a
+ * recovery link deleting two cards of one café may have linked the second since the caller read it.
  * The customer's ON DELETE RESTRICT foreign keys (customer_id and claimed_customer_id) decide "anywhere", since this
  * café's view cannot see other cafés' cards; their refusal (restrict_violation, 23001) is rolled back to a savepoint and
  * leaves the customer for those cards.
@@ -61,6 +65,8 @@ export async function deleteCard(trx: Transaction<Database>, card: { id: string;
   }
   if (deleted?.customer_id !== null) {
     await linkWaitingCard(trx, card.cafe_id, customerId);
+  } else if ((await trx.selectFrom("cards").select("id").where("cafe_id", "=", card.cafe_id).where("customer_id", "=", customerId).executeTakeFirst()) !== undefined) {
+    return;
   }
   await setLookup(trx, { customerId });
   await sql`SAVEPOINT delete_customer`.execute(trx);

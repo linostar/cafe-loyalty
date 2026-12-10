@@ -373,8 +373,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
 
   /**
    * Signup (AC 4, 5). A new number gets a card linked to it; a number already known gets a card linked to it at a
-   * café where it has none, and an unlinked card (which works by QR, never by phone number) where it already has
-   * one. Either way the reply is the same redirect to a fresh card, after the same minimum time, and never shows an
+   * café where it has none, and an unlinked card (which works by QR, never by phone number, until the number's card
+   * is deleted and it takes the number, card-deletion.ts) where it already has one. Either way the reply is the same redirect to a fresh card, after the same minimum time, and never shows an
    * existing card.
    */
   app.post("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
@@ -427,13 +427,6 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         return;
       }
       await setLookup(trx, { secretHash: lookup });
-      const inserted = await trx
-        .insertInto("customers")
-        .values({ phone_lookup: lookup, phone_ciphertext: encrypted.ciphertext, phone_key_id: encrypted.keyId })
-        .onConflict((conflict) => conflict.column("phone_lookup").doNothing())
-        .returning("id")
-        .executeTakeFirst();
-      const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
       // Consent times from the database clock, like every other time. Offers only when the box was ticked (AC 4); the
       // card's settings page turns them on and off later. The email is stored as the settings page stores it. The id is
       // made here, not by the database: the address is encrypted for this card of this café (customer-crypto.ts).
@@ -450,38 +443,63 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         // Members page knows what the holder agreed the café sees.
         privacy_notice_version: shownNoticeVersion(form.notice),
       };
-      // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently.
-      const linked = await trx
-        .insertInto("cards")
-        .values({ ...card, customer_id: customer.id })
-        .onConflict((conflict) => conflict.doNothing())
-        .returning("id")
-        .executeTakeFirst();
-      // The other card is the number's here, so this one has no number, and remembers which it asked for (the claim):
-      // when the number's card is deleted, the oldest waiting card takes the number (card-deletion.ts).
-      const created =
-        linked ??
-        (await trx
+      // At most two runs of the steps below. The second only follows a run that found the number's card deleted by
+      // another request while it waited for that card: the deletion has committed by then, and the second run sees what
+      // it left (the number free here, or its waiting card now the number's, or the number deleted).
+      for (let run = 1; run <= 2; run += 1) {
+        const inserted = await trx
+          .insertInto("customers")
+          .values({ phone_lookup: lookup, phone_ciphertext: encrypted.ciphertext, phone_key_id: encrypted.keyId })
+          .onConflict((conflict) => conflict.column("phone_lookup").doNothing())
+          .returning("id")
+          .executeTakeFirst();
+        const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
+        // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently.
+        let created = await trx
           .insertInto("cards")
-          .values({ ...card, customer_id: null, claimed_customer_id: customer.id })
+          .values({ ...card, customer_id: customer.id })
           .onConflict((conflict) => conflict.doNothing())
           .returning("id")
-          .executeTakeFirst());
-      if (created === undefined) {
-        // The same form, sent at the same moment, created the card first.
+          .executeTakeFirst();
+        if (created === undefined) {
+          if ((await trx.selectFrom("cards").select("id").where("web_secret_hash", "=", webSecretHash).executeTakeFirst()) !== undefined) {
+            // The same form, sent at the same moment, created the card first.
+            return;
+          }
+          // The number already has a card here, so one of the two may not be the number's owner: that card is not
+          // stamped by number (PHONE_DISPUTED), only by its QR, until the café's owner confirms the number is its holder's
+          // (members-routes.ts). The minimum signup time hides this extra step (AC 5). This runs before the card below is
+          // inserted, whose foreign key locks the customer: this holds the number's card first, and a deletion of that
+          // card (card-deletion.ts) then either waits for this request and finds the new card waiting, or has committed
+          // already, which shows as no card marked: the run is repeated against what the deletion left. In the other
+          // order the two would wait for each other.
+          const disputed = await trx
+            .updateTable("cards")
+            .set({ phone_disputed_at: sql<Date>`coalesce(phone_disputed_at, ${now()})` })
+            .where("customer_id", "=", customer.id)
+            .returning("id")
+            .execute();
+          if (disputed.length === 0 && run === 1) {
+            continue;
+          }
+          // This card has no number, and remembers which it asked for (the claim): when the number's card is deleted,
+          // the oldest waiting card takes the number (card-deletion.ts). After a second run that again found no card to
+          // mark, it is stored all the same: the number's card would have to be deleted twice in the milliseconds of
+          // one signup.
+          created = await trx
+            .insertInto("cards")
+            .values({ ...card, customer_id: null, claimed_customer_id: customer.id })
+            .onConflict((conflict) => conflict.doNothing())
+            .returning("id")
+            .executeTakeFirst();
+          if (created === undefined) {
+            // The same form, sent at the same moment, created the card first.
+            return;
+          }
+        }
+        await audit(trx, { cafeId: cafe.id, actorType: "system", actorId: null, action: "card.created", entityType: "card", entityId: created.id, changes: { source: "customer", offers: offers ? "opted_in" : "not_opted_in" } });
         return;
       }
-      if (linked === undefined) {
-        // The number already has a card here, so one of the two may not be the number's owner: that card is not
-        // stamped by number (PHONE_DISPUTED), only by its QR, until the café's owner confirms the number is its holder's
-        // (members-routes.ts). The minimum signup time hides this extra step (AC 5).
-        await trx
-          .updateTable("cards")
-          .set({ phone_disputed_at: sql<Date>`coalesce(phone_disputed_at, ${now()})` })
-          .where("customer_id", "=", customer.id)
-          .execute();
-      }
-      await audit(trx, { cafeId: cafe.id, actorType: "system", actorId: null, action: "card.created", entityType: "card", entityId: created.id, changes: { source: "customer", offers: offers ? "opted_in" : "not_opted_in" } });
     });
     request.log.info({ cafeId: cafe.id }, "customer card created");
     await atLeast(started, MIN_SIGNUP_MS);
@@ -952,7 +970,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return reply.code(303).header("location", `${FEEDBACK_PATH}${token}?lang=${lang}&sent=1`).send();
   });
 
-  /** Deletes the card, and the phone number with it if no café has another card for it (AC 9). */
+  /** Deletes the card, and the phone number with it if no café has another card or claim for it (AC 9). */
   app.post("/c/:secret/delete", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const started = Date.now();
     const { secret } = request.params as { secret: string };
