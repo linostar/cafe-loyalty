@@ -27,6 +27,13 @@ describe("notificationCreateSchema", () => {
     // NFC: a letter and its combining accent become the one accented letter.
     expect(notificationCreateSchema.parse({ text: "e\u0301" })).toEqual({ text: "é" });
   });
+
+  it("normalizes after the invisible characters are dropped, so a letter, a dropped character and an accent compose", () => {
+    // Normalizing first would leave 151 code points: the zero-width space keeps the letter and the accent apart.
+    const parsed = notificationCreateSchema.safeParse({ text: "a".repeat(149) + "e​́" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.text).toBe("a".repeat(149) + "é");
+  });
 });
 
 describe("notificationsQuerySchema", () => {

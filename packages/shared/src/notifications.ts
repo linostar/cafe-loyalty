@@ -9,14 +9,15 @@ export const NOTIFICATION_MAX_LENGTH = 150;
 export const NOTIFICATIONS_PAGE_SIZE = 20;
 
 /**
- * The owner's message to the customers' wallet passes (`POST /api/notifications`): NFC-normalized, invisible format
- * characters dropped (a direction override could make it read as another text on a lock screen) and every control
- * character but the line break dropped (PostgreSQL refuses U+0000), before it is trimmed and counted.
+ * The owner's message to the customers' wallet passes (`POST /api/notifications`): invisible format characters dropped
+ * (a direction override could make it read as another text on a lock screen) and every control character but the line
+ * break dropped (PostgreSQL refuses U+0000), then NFC-normalized (a letter, a dropped invisible character and an accent
+ * compose), before it is trimmed and counted.
  */
 export const notificationCreateSchema = z.object({
   text: z
     .string()
-    .transform((text) => text.normalize("NFC").replace(FORMAT_CHARACTERS, "").replace(/[^\P{Cc}\n]/gu, ""))
+    .transform((text) => text.replace(FORMAT_CHARACTERS, "").replace(/[^\P{Cc}\n]/gu, "").normalize("NFC"))
     .pipe(z.string().trim().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters."))),
 });
 
