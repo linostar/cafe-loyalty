@@ -1,0 +1,155 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dateFormat } from "./i18n.js";
+import { NotificationsPage } from "./notifications-page.js";
+
+function respond(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+// Fake messages for the test only.
+const SENT = { id: "8b2d2b63-8d66-4b1f-8b6f-1e5d2c3b4a51", text: "Closed on Friday", state: "sent", sendDay: "2026-12-09", sentAt: "2026-12-09T08:00:00.000Z", recipients: 12, notified: 9 };
+const PAGE = { items: [SENT], total: 1, page: 1, pageSize: 20, audience: 14, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null };
+const TAKEN = { ...PAGE, blocked: "sent_for_day", nextSendAt: "2026-12-10T18:00:00.000Z" };
+
+/** Answers each request with `answer(path, method)`: a POST with status 201, as the API does. */
+function stubApi(answer: (path: string, method: string) => unknown) {
+  const fetch = vi.fn((path: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    return Promise.resolve(respond(answer(path, method), method === "POST" ? 201 : 200));
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+const sent = (fetch: ReturnType<typeof stubApi>, call: number) => {
+  const [path, init] = fetch.mock.calls[call] ?? [];
+  return { path, method: init?.method, body: init?.body };
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("NotificationsPage", () => {
+  it("counts the characters, asks before sending with the number of cards, and sends the trimmed text", async () => {
+    const fetch = stubApi((_path, method) => (method === "POST" ? { ...TAKEN, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sentAt: null, recipients: null, notified: null }, SENT] } : PAGE));
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(box).toHaveAttribute("maxlength", "150");
+    fireEvent.change(box, { target: { value: "  Hello  " } });
+    expect(screen.getByText("5 of 150 characters")).toBeInTheDocument();
+    // The hint and the counter are read with the box.
+    expect(box).toHaveAccessibleDescription("Plain text, 1 to 150 characters. Customers see it as you write it. 5 of 150 characters");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    // Nothing is sent before the second step.
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(sent(fetch, 1)).toEqual({ path: "/api/notifications", method: "POST", body: JSON.stringify({ text: "Hello" }) });
+    // The answer is shown: no box, no Send again, the new message at the top of the list.
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.getByRole("cell", { name: "Hello" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Push notifications" })).toHaveFocus();
+  });
+
+  it("does not send an empty message and says why at the box", async () => {
+    const fetch = stubApi(() => PAGE);
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write the message.");
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(box).toHaveAccessibleDescription(/Write the message\.$/);
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // Typing again takes the message away.
+    fireEvent.change(box, { target: { value: "Hello" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(box).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("lists a past message with its state and counts, and sends it again after a confirmation", async () => {
+    const fetch = stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    render(<NotificationsPage />);
+    const row = within(await screen.findByRole("row", { name: /Closed on Friday/ }));
+    expect(row.getByText("Sent")).toBeInTheDocument();
+    expect(row.getByText("12")).toBeInTheDocument();
+    expect(row.getByText("9")).toBeInTheDocument();
+    // The time it went out, in the café's time zone.
+    expect(row.getByText(dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(SENT.sentAt)))).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+
+    const again = screen.getByRole("button", { name: "Send again: Closed on Friday" });
+    expect(again).toHaveTextContent(/^Send again$/);
+    fireEvent.click(again);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send again to 14 cards: Closed on Friday" }));
+    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(sent(fetch, 1)).toEqual({ path: `/api/notifications/${SENT.id}/resend`, method: "POST", body: "{}" });
+  });
+
+  it("offers no Send and no Send again when a message is already sent for the day, and says when the next one can go", async () => {
+    stubApi(() => TAKEN);
+    render(<NotificationsPage />);
+    await screen.findByRole("heading", { name: "Sent messages" });
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    expect(screen.getByText(/^You already sent a message for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
+      `You already sent a message for ${dateFormat("en", { dateStyle: "medium", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
+    );
+  });
+
+  it("says a suspended café cannot send", async () => {
+    stubApi(() => ({ ...PAGE, blocked: "suspended" }));
+    render(<NotificationsPage />);
+    expect(await screen.findByText("Your café's plan is suspended. You cannot send messages.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+
+  it("shows a waiting message as planned for its day, with no counts", async () => {
+    stubApi(() => ({ ...PAGE, items: [{ ...SENT, text: "Open late", state: "waiting", sendDay: "2026-12-11", sentAt: null, recipients: null, notified: null }] }));
+    render(<NotificationsPage />);
+    const row = within(await screen.findByRole("row", { name: /Open late/ }));
+    expect(row.getByText(/^Planned for /)).toHaveTextContent(`Planned for ${dateFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(new Date("2026-12-11T00:00:00Z"))}`);
+    expect(row.getByText("Waiting")).toBeInTheDocument();
+    expect(row.getAllByText("–")).toHaveLength(2);
+  });
+
+  it("says when there are no messages yet", async () => {
+    stubApi(() => ({ ...PAGE, items: [], total: 0 }));
+    render(<NotificationsPage />);
+    expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+  });
+
+  it("pages through the history 20 at a time", async () => {
+    const fetch = stubApi((path) => {
+      const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
+      return { ...PAGE, total: 21, page, items: [{ ...SENT, text: `Message on page ${String(page)}` }] };
+    });
+    render(<NotificationsPage />);
+    expect(await screen.findByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Sent messages, page 1 of 2" })).toBeInTheDocument();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/notifications?page=1");
+    const previous = screen.getByRole("button", { name: "Previous" });
+    expect(previous).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(previous);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("table", { name: "Sent messages, page 2 of 2" })).toBeInTheDocument();
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/notifications?page=2");
+    expect(screen.getByRole("cell", { name: "Message on page 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Previous" })).not.toHaveAttribute("aria-disabled");
+  });
+});

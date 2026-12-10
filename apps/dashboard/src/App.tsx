@@ -29,6 +29,7 @@ import { useFocusOnChange } from "./forms.js";
 import { LangProvider, LanguageSwitch, dateFormat, useApiText, useCommonT, useLang, useT } from "./i18n.js";
 import { InboxPage } from "./inbox-page.js";
 import { MembersPage } from "./members-page.js";
+import { NotificationsPage } from "./notifications-page.js";
 import { ResultsPage } from "./results-page.js";
 import { ReviewPage } from "./review-page.js";
 import { PrintQrPage, SetupChecklist, SetupWizard } from "./setup.js";
@@ -47,6 +48,7 @@ const AR = {
   Home: "الرئيسية",
   Café: "المقهى",
   Campaigns: "الحملات",
+  "Push notifications": "الإشعارات",
   Staff: "الموظفون",
   Devices: "الأجهزة",
   Review: "المراجعة",
@@ -128,6 +130,7 @@ const MORE_PAGES = [
   { path: "/members", label: "Customers" },
   { path: "/cafe", label: "Café" },
   { path: "/campaigns", label: "Campaigns" },
+  { path: "/notifications", label: "Push notifications" },
   { path: "/staff", label: "Staff" },
   { path: "/devices", label: "Devices" },
 ] as const;
@@ -138,6 +141,7 @@ const OWNER_PAGES = [
   { path: "/cafe", label: "Café" },
   { path: "/cafe/print-qr", label: "Café" },
   { path: "/campaigns", label: "Campaigns" },
+  { path: "/notifications", label: "Push notifications" },
   { path: "/staff", label: "Staff" },
   { path: "/devices", label: "Devices" },
   { path: "/review", label: "Review" },
@@ -856,6 +860,9 @@ function OwnerArea({ path }: { path: OwnerPath | null }) {
           break;
         case "/campaigns":
           content = <CampaignsPage />;
+          break;
+        case "/notifications":
+          content = <NotificationsPage />;
           break;
         case "/staff":
           content = <StaffPage />;
