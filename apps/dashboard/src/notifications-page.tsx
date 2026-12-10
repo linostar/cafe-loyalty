@@ -140,7 +140,8 @@ export function NotificationsPage() {
     }
     const timer = setTimeout(() => {
       setReloadKey((key) => key + 1);
-    }, Math.min(...waits));
+      // setTimeout fires at once for a wait past 2^31 ms (a browser clock weeks behind): that would reload in a loop.
+    }, Math.min(...waits, 2 ** 31 - 1));
     return () => {
       clearTimeout(timer);
     };

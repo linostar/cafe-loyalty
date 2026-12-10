@@ -30,7 +30,7 @@ describe("notificationCreateSchema", () => {
 
   it("normalizes after the invisible characters are dropped, so a letter, a dropped character and an accent compose", () => {
     // Normalizing first would leave 151 code points: the zero-width space keeps the letter and the accent apart.
-    const parsed = notificationCreateSchema.safeParse({ text: "a".repeat(149) + "e​́" });
+    const parsed = notificationCreateSchema.safeParse({ text: "a".repeat(149) + "e\u200b\u0301" });
     expect(parsed.success).toBe(true);
     expect(parsed.data?.text).toBe("a".repeat(149) + "é");
   });
