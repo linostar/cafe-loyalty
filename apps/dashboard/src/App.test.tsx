@@ -14,7 +14,7 @@ function respond(status: number, body?: unknown): Response {
 
 const unauthenticated = () => respond(401, { code: "UNAUTHENTICATED", message: "Your session has ended. Sign in again.", retryable: false });
 
-/** Member visits of four weeks; `busy` sets [weekday index, hour, visits] cells. */
+/** Customer visits of four weeks; `busy` sets [weekday index, hour, visits] cells. */
 const visitHours = (busy: [number, number, number][] = []) => ({
   timeZone: "Asia/Beirut",
   from: "2026-09-11T08:00:00.000Z",
@@ -141,10 +141,10 @@ describe("Dashboard App", () => {
     );
     vi.stubGlobal("fetch", fetch);
     render(<App />);
-    const table = await screen.findByRole("table", { name: "Member visits by hour and weekday" });
+    const table = await screen.findByRole("table", { name: "Customer visits by hour and weekday" });
     const section = screen.getByRole("region", { name: "Busy and quiet hours" });
     expect(section).toContainElement(table);
-    expect(section).toHaveTextContent("Members only: visits recorded with a loyalty card over the last 4 weeks");
+    expect(section).toHaveTextContent("Customers only: visits recorded with a loyalty card over the last 4 weeks");
     expect(section).toHaveTextContent("(Asia/Beirut)");
     const rows = within(table).getAllByRole("row");
     expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual(["Hour", "09:00", "10:00", "11:00"]);
@@ -227,7 +227,7 @@ describe("Dashboard App", () => {
   it("says so when there are no member visits yet", async () => {
     vi.stubGlobal("fetch", vi.fn((path: string) => Promise.resolve(path === "/api/auth/session" ? respond(200, SESSION) : (homeData(path) ?? unauthenticated()))));
     render(<App />);
-    expect(await screen.findByText("No member visits in the last 4 weeks yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No customer visits in the last 4 weeks yet.")).toBeInTheDocument();
   });
 
   it("shows the server's message when sign-in fails", async () => {

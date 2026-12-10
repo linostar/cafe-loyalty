@@ -419,7 +419,7 @@ export const walletDeliveriesSchema = z.object({
 export const VISIT_HOURS_WEEKS = 4;
 
 /**
- * Member visits by the weekday and hour they happened in, in the café's time zone (AC 33, 34): visits recorded with
+ * Customer visits by the weekday and hour they happened in, in the café's time zone (AC 33, 34): visits recorded with
  * a loyalty card, held or discarded ones excepted. Visits without a card are never recorded, so they are not here.
  */
 export const visitHoursSchema = z.object({

@@ -23,7 +23,7 @@ export const resultsReportSchema = z.object({
   memberVisits: count,
   /** Lapsed cards (AC 36) that came back with a member visit in the month. */
   customersWonBack: count,
-  /** Member visits with a quiet-hour campaign discount on at least one line. */
+  /** Customer visits with a quiet-hour campaign discount on at least one line. */
   quietHourVisits: count,
   /** Rewards redeemed at the counter. */
   rewardRedemptions: count,

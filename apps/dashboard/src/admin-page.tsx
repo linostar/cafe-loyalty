@@ -96,7 +96,7 @@ const AR = {
   "Open a café to make its owner's signup link, set its plan or record a payment. Every change goes in the café's audit log.":
     "افتح مقهى لإنشاء رابط تسجيل مالكه أو تحديد خطته أو تسجيل دفعة. يُسجَّل كل تغيير في سجل تدقيق المقهى.",
   "All cafés": "كل المقاهي",
-  "See the members": "عرض الأعضاء",
+  "See the customers": "عرض الزبائن",
   "Back to {name}": "العودة إلى {name}",
   "Open {name}": "افتح {name}",
   "Change password": "تغيير كلمة المرور",
@@ -1051,7 +1051,7 @@ function CafeDetailPage({ cafeId }: { cafeId: string }) {
       </p>
       <p>
         <a className="action-link" href={`/admin/cafes/${cafe.id}/members`}>
-          {t("See the members")}
+          {t("See the customers")}
         </a>
       </p>
       <Notice>{notice === null ? null : notice(t, lang)}</Notice>

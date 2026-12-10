@@ -62,7 +62,7 @@ test("shows busy and quiet hours on the home page, the whole week visible on a 3
   await page.unrouteAll();
   await mockApi(page, SIGNED_IN);
   await page.goto("/");
-  const table = page.getByRole("region", { name: "Busy and quiet hours" }).getByRole("table", { name: "Member visits by hour and weekday" });
+  const table = page.getByRole("region", { name: "Busy and quiet hours" }).getByRole("table", { name: "Customer visits by hour and weekday" });
   await expect(table.getByRole("row")).toHaveCount(25);
   await expect(table.getByRole("row", { name: /^23:00/ })).toContainText("123");
   const hidden = await table.evaluate((element) => {
@@ -164,7 +164,7 @@ test("frames each busy level differently under forced colours, as the legend doe
   await page.emulateMedia({ forcedColors: "active" });
   await page.goto("/");
   // The table loads after the page: read the frames once it is drawn.
-  await expect(page.getByRole("table", { name: "Member visits by hour and weekday" }).locator("td.level-4")).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Customer visits by hour and weekday" }).locator("td.level-4")).toHaveCount(1);
   const frames = await page.evaluate(() =>
     [1, 2, 3, 4].map((level) => {
       const cell = document.querySelector(`.visit-hours td.level-${String(level)}`);
@@ -344,7 +344,7 @@ test("shows this month's figures so far on Home", async ({ page }) => {
   await mockApi(page, SIGNED_IN);
   await page.goto("/");
   const month = page.getByRole("region", { name: "This month so far" });
-  await expect(month.getByRole("listitem").filter({ hasText: "Member visits" })).toContainText("99999");
+  await expect(month.getByRole("listitem").filter({ hasText: "Customer visits" })).toContainText("99999");
   await expect(month.getByRole("listitem").filter({ hasText: "Rewards redeemed" })).toContainText("9999");
   await expect(month.getByRole("link", { name: "See all results" })).toHaveAttribute("href", "/results");
 });
