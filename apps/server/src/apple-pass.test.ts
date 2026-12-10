@@ -109,7 +109,7 @@ describe("buildApplePass", () => {
   it("shows the café's message on the back, notifying only when the message may notify", async () => {
     const { json, text } = open(await buildApplePass(apple, "https://card.example.test", { ...content, message }));
     expect(json).toMatchObject({ storeCard: { backFields: [{ key: "stamps" }, { key: "message", label: "message_label", value: "message_value", changeMessage: "message_change" }, { key: "about" }] } });
-    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "10 December · Closed on Friday";');
+    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "December 10 · Closed on Friday";');
     expect(text("en.lproj/pass.strings")).toContain('"message_change" = "%@";');
     expect(text("ar.lproj/pass.strings")).toContain('"message_label" = "رسالة من المقهى";');
     const silent = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, mayNotify: false } })).json;
@@ -128,7 +128,7 @@ describe("buildApplePass", () => {
   it("writes a message with quotes, a backslash, a line break and %@ as the owner wrote it (Review Focus 1)", async () => {
     const body = 'Try "Nour\\Blend"\n50%@ off';
     const { text } = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, body } }));
-    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "10 December · Try \\"Nour\\\\Blend\\"\\n50%@ off";');
+    expect(text("en.lproj/pass.strings")).toContain('"message_value" = "December 10 · Try \\"Nour\\\\Blend\\"\\n50%@ off";');
   });
 
   it("links to the latest visit's feedback page on its back, silently, the link on a line of its own (AC 37)", async () => {

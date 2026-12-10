@@ -78,7 +78,7 @@ describe("message text", () => {
   const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
 
   it("writes a message as its send date and its text, in each language", () => {
-    expect(messageText("en", MESSAGE)).toBe("10 December · Closed on Friday");
+    expect(messageText("en", MESSAGE)).toBe("December 10 · Closed on Friday");
     // The same Arabic locale as the win-back date above, whose months are the Levantine ones.
     expect(messageText("ar", MESSAGE)).toBe("10 كانون الأول · Closed on Friday");
   });
