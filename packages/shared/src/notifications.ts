@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiText } from "./api-messages.js";
+import { FORMAT_CHARACTERS } from "./holder-name.js";
 
 /** The longest message the owner can send; zod counts code points, as the database's char_length check does, so an emoji is one character in both. */
 export const NOTIFICATION_MAX_LENGTH = 150;
@@ -7,9 +8,16 @@ export const NOTIFICATION_MAX_LENGTH = 150;
 /** The Push notifications page lists this many messages a page, newest first. */
 export const NOTIFICATIONS_PAGE_SIZE = 20;
 
-/** The owner's message to the customers' wallet passes (`POST /api/notifications`). */
+/**
+ * The owner's message to the customers' wallet passes (`POST /api/notifications`): NFC-normalized, invisible format
+ * characters dropped (a direction override could make it read as another text on a lock screen) and every control
+ * character but the line break dropped (PostgreSQL refuses U+0000), before it is trimmed and counted.
+ */
 export const notificationCreateSchema = z.object({
-  text: z.string().trim().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters.")),
+  text: z
+    .string()
+    .transform((text) => text.normalize("NFC").replace(FORMAT_CHARACTERS, "").replace(/[^\P{Cc}\n]/gu, ""))
+    .pipe(z.string().trim().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters."))),
 });
 
 /** `GET /api/notifications?page=`. */

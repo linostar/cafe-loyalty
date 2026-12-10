@@ -1,8 +1,8 @@
 /** The longest card holder name, in characters (code points; cards.holder_name's CHECK, migration 0032). */
 export const MAX_HOLDER_NAME = 60;
 
-/** Invisible format characters (zero-width joiners and spaces, direction marks and overrides): dropped from a name. */
-const FORMAT_CHARACTERS = /\p{Cf}/gu;
+/** Invisible format characters (zero-width joiners and spaces, direction marks and overrides): dropped from a name, and from an owner's message (notifications.ts). */
+export const FORMAT_CHARACTERS = /\p{Cf}/gu;
 
 /**
  * Free text made one clean line, for every name a person types (a café, a reward, an order type, a barista, a phone):
