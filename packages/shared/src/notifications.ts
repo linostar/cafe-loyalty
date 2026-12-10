@@ -9,16 +9,21 @@ export const NOTIFICATION_MAX_LENGTH = 150;
 export const NOTIFICATIONS_PAGE_SIZE = 20;
 
 /**
- * The owner's message to the customers' wallet passes (`POST /api/notifications`): invisible format characters dropped
- * (a direction override could make it read as another text on a lock screen) and every control character but the line
- * break dropped (PostgreSQL refuses U+0000), then NFC-normalized (a letter, a dropped invisible character and an accent
- * compose), before it is trimmed and counted.
+ * What the owner wrote, as it is sent and counted: invisible format characters dropped (a direction override could make it
+ * read as another text on a lock screen) and every control character but the line break dropped (PostgreSQL refuses
+ * U+0000), then NFC-normalized (a letter, a dropped invisible character and an accent compose), then trimmed. The page's
+ * counter uses it too, so it shows the count the schema checks.
  */
+export function cleanNotificationText(text: string): string {
+  return text.replace(FORMAT_CHARACTERS, "").replace(/[^\P{Cc}\n]/gu, "").normalize("NFC").trim();
+}
+
+/** The owner's message to the customers' wallet passes (`POST /api/notifications`): cleaned, then 1 to 150 code points. */
 export const notificationCreateSchema = z.object({
   text: z
     .string()
-    .transform((text) => text.replace(FORMAT_CHARACTERS, "").replace(/[^\P{Cc}\n]/gu, "").normalize("NFC"))
-    .pipe(z.string().trim().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters."))),
+    .transform(cleanNotificationText)
+    .pipe(z.string().min(1, apiText("Write the message.")).max(NOTIFICATION_MAX_LENGTH, apiText("Use at most 150 characters."))),
 });
 
 /** `GET /api/notifications?page=`. */

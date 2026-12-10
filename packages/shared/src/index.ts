@@ -255,6 +255,7 @@ export {
 export {
   NOTIFICATIONS_PAGE_SIZE,
   NOTIFICATION_MAX_LENGTH,
+  cleanNotificationText,
   notificationCreateSchema,
   notificationSchema,
   notificationsPageSchema,

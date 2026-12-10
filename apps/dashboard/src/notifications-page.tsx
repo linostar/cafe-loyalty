@@ -1,5 +1,6 @@
 import {
   NOTIFICATION_MAX_LENGTH,
+  cleanNotificationText,
   notificationCreateSchema,
   notificationsPageSchema,
   plural,
@@ -117,8 +118,8 @@ export function NotificationsPage() {
     // A message's day is a calendar date: read as UTC, it stays the same day in every time zone.
     const dayOf = (date: string) => day.format(new Date(`${date}T00:00:00Z`));
     const canSend = data.blocked === "none";
-    // Code points, as the schema and the database count them: an emoji is one character, not two UTF-16 units.
-    const count = Array.from(text.trim()).length;
+    // The text the schema checks, in code points as the schema and the database count them: an emoji is one character, not two UTF-16 units.
+    const count = Array.from(cleanNotificationText(text)).length;
     const hintId = `${id}-hint`;
     const counterId = `${id}-counter`;
     const errorId = `${id}-error`;

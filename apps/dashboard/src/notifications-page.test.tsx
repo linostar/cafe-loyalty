@@ -69,6 +69,18 @@ describe("NotificationsPage", () => {
     expect(sent(fetch, 1)).toEqual({ path: "/api/notifications", method: "POST", body: JSON.stringify({ text }) });
   });
 
+  it("counts the text the schema checks: a letter and its accent are one character, an invisible character none", async () => {
+    stubApi(() => PAGE);
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    // 150 letters with a combining accent are 300 code points as typed and 150 once normalized, which the schema accepts.
+    fireEvent.change(box, { target: { value: "e\u0301".repeat(150) } });
+    expect(screen.getByText("150 of 150 characters")).toBeInTheDocument();
+    // A zero-width space is dropped before the count.
+    fireEvent.change(box, { target: { value: "a\u200Bb" } });
+    expect(screen.getByText("2 of 150 characters")).toBeInTheDocument();
+  });
+
   it("does not send an empty message and says why at the box", async () => {
     const fetch = stubApi(() => PAGE);
     render(<NotificationsPage />);
