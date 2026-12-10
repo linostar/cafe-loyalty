@@ -197,9 +197,10 @@ export function membersRoutes(app: FastifyInstance, options: MembersRoutesOption
 
   /**
    * The owner deletes a member: the card with its stamps, passes and feedback, and the phone number once no café has a
-   * card or claim for it, for good (deleteMember). Audited as the owner's, with the card's id only. A second request, or a page
-   * that still lists a card deleted meanwhile, gets NOT_FOUND and nothing else happens. The member's wallet pass stays
-   * on their phone as it last was and no longer updates (no job is queued, as for the customer's own deletion).
+   * card or claim for it, for good (deleteMember). Audited as the owner's, with the card's id only. A second request,
+   * or a page that still lists a card deleted meanwhile, gets NOT_FOUND and nothing else happens. The member's wallet
+   * pass stays on their phone as it last was and no longer updates (no job is queued, as for the customer's own
+   * deletion).
    */
   app.delete("/members/:id", { config: { access: "owner" } }, async (request, reply) => {
     const owner = ownerOf(request);

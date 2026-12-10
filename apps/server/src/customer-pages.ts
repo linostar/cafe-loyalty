@@ -36,6 +36,8 @@ export const RECOVERY_TOKEN_TTL_SECONDS = 30 * MINUTE;
 export const MIN_SIGNUP_MS = 400;
 /** Card deletion likewise takes at least this long, so linked and unlinked cards cannot be told apart by it. */
 export const MIN_DELETE_MS = 300;
+/** SQLSTATE of a foreign key refusing an insert whose referenced row is gone. */
+const FOREIGN_KEY_VIOLATION = "23503";
 
 async function atLeast(started: number, ms: number): Promise<void> {
   const remaining = ms - (Date.now() - started);
@@ -374,8 +376,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   /**
    * Signup (AC 4, 5). A new number gets a card linked to it; a number already known gets a card linked to it at a
    * café where it has none, and an unlinked card (which works by QR, never by phone number, until the number's card
-   * is deleted and it takes the number, card-deletion.ts) where it already has one. Either way the reply is the same redirect to a fresh card, after the same minimum time, and never shows an
-   * existing card.
+   * is deleted and it takes the number, card-deletion.ts) where it already has one. Either way the reply is the same
+   * redirect to a fresh card, after the same minimum time, and never shows an existing card.
    */
   app.post("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
     const started = Date.now();
@@ -444,8 +446,9 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         privacy_notice_version: shownNoticeVersion(form.notice),
       };
       // At most two runs of the steps below. The second only follows a run that found the number's card deleted by
-      // another request while it waited for that card: the deletion has committed by then, and the second run sees what
-      // it left (the number free here, or its waiting card now the number's, or the number deleted).
+      // another request while it waited for that card (the dispute step, or the linked insert whose foreign key finds
+      // the number deleted with it): the deletion has committed by then, and the second run sees what it left (the
+      // number free here, or its waiting card now the number's, or the number deleted and made again).
       for (let run = 1; run <= 2; run += 1) {
         const inserted = await trx
           .insertInto("customers")
@@ -454,13 +457,28 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
           .returning("id")
           .executeTakeFirst();
         const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
-        // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently.
-        let created = await trx
-          .insertInto("cards")
-          .values({ ...card, customer_id: customer.id })
-          .onConflict((conflict) => conflict.doNothing())
-          .returning("id")
-          .executeTakeFirst();
+        // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently. In a
+        // savepoint: the insert can wait for a deletion of the number's card, which, when no card or claim is left,
+        // deletes the number too, and the insert then fails on its foreign key (23503). The first run rolls that back
+        // and runs again, which makes the number again; any other error, and that one in the second run, is thrown.
+        let created: { id: string } | undefined;
+        await sql`SAVEPOINT signup_link`.execute(trx);
+        try {
+          created = await trx
+            .insertInto("cards")
+            .values({ ...card, customer_id: customer.id })
+            .onConflict((conflict) => conflict.doNothing())
+            .returning("id")
+            .executeTakeFirst();
+          await sql`RELEASE SAVEPOINT signup_link`.execute(trx);
+        } catch (error) {
+          if (run === 2 || (error as { code?: unknown }).code !== FOREIGN_KEY_VIOLATION) {
+            throw error;
+          }
+          await sql`ROLLBACK TO SAVEPOINT signup_link`.execute(trx);
+          await sql`RELEASE SAVEPOINT signup_link`.execute(trx);
+          continue;
+        }
         if (created === undefined) {
           if ((await trx.selectFrom("cards").select("id").where("web_secret_hash", "=", webSecretHash).executeTakeFirst()) !== undefined) {
             // The same form, sent at the same moment, created the card first.
