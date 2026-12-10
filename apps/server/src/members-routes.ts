@@ -21,9 +21,9 @@ export interface MembersRoutesOptions {
 export const MEMBER_DELETIONS_PER_HOUR = 30;
 
 const idParams = z.object({ id: z.uuid("Use a café from the list.") });
-const cafeCardParams = z.object({ id: z.uuid("Use a café from the list."), cardId: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
-const cardNotFound = () => new ApiError("NOT_FOUND", apiText("This member's card does not exist. Reload the page to see the current list."));
-const cardParams = z.object({ id: z.uuid(apiText("This member's card does not exist. Reload the page to see the current list.")) });
+const cafeCardParams = z.object({ id: z.uuid("Use a café from the list."), cardId: z.uuid(apiText("This customer's card does not exist. Reload the page to see the current list.")) });
+const cardNotFound = () => new ApiError("NOT_FOUND", apiText("This customer's card does not exist. Reload the page to see the current list."));
+const cardParams = z.object({ id: z.uuid(apiText("This customer's card does not exist. Reload the page to see the current list.")) });
 
 /**
  * A card's dispute as the members list names it and the clear route matches it: its time cut to the millisecond and
@@ -32,7 +32,7 @@ const cardParams = z.object({ id: z.uuid(apiText("This member's card does not ex
  */
 const DISPUTED_AT = sql<string | null>`to_char(date_trunc('milliseconds', cards.phone_disputed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const disputedAgain = () =>
-  new ApiError("CONFLICT", apiText("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's."));
+  new ApiError("CONFLICT", apiText("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this customer's."));
 
 /** `text` as an ILIKE pattern matching it anywhere, its own %, _ and \ matched as themselves. */
 const containing = (text: string): string => `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;

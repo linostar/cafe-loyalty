@@ -50,10 +50,10 @@ describe("the operator's members page of a café", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<AdminArea path={`/admin/cafes/${CAFE}/members`} layout={(children) => <main>{children}</main>} />);
-    expect(await screen.findByRole("heading", { name: "Members of Fake Café" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Delete member: Test Member" }));
+    expect(await screen.findByRole("heading", { name: "Customers of Fake Café" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete customer: Test Member" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete for good: Test Member" }));
-    expect(await screen.findByText("The member is deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("The customer is deleted.")).toBeInTheDocument();
     const deletes = fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([path]) => path);
     expect(deletes).toEqual([`/api/admin/cafes/${CAFE}/members/${CARD}`]);
     // The list it loads, before and after, is that café's too.

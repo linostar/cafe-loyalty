@@ -271,7 +271,7 @@ async function cafeAtHour(hour: number, winBack: { percent: number; cooldownDays
 }
 
 /**
- * Member visits of a card, `daysAgo` each. Bare rows: the admin connection skips the foreign keys for them (no
+ * Customer visits of a card, `daysAgo` each. Bare rows: the admin connection skips the foreign keys for them (no
  * device, staff or signed event behind), and they add no stamps.
  */
 async function visited(cafeId: string, cardId: string, daysAgo: readonly number[], outcome = "no_stamps"): Promise<void> {

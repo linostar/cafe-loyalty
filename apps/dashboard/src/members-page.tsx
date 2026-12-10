@@ -6,13 +6,13 @@ import { dateFormat, useLang, useT } from "./i18n.js";
 import { PageStatus, useApiData } from "./session.js";
 
 const AR = {
-  Members: "الأعضاء",
-  "Members of {name}": "أعضاء {name}",
+  Customers: "الزبائن",
+  "Customers of {name}": "زبائن {name}",
   "Everyone with a loyalty card here, newest first. Search with part of a name, or with a full email address or mobile number.":
     "كل من لديه بطاقة ولاء هنا، الأحدث أولاً. ابحث بجزء من اسم، أو ببريد إلكتروني كامل أو برقم جوال كامل.",
-  "A member who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.":
-    "العضو الذي انضم قبل تغيير إشعار الخصوصية يظهر باسمه فقط: فقد قيل له إن المقهى لا يرى رقمه ولا بريده الإلكتروني.",
-  "Search members": "البحث في الأعضاء",
+  "A customer who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.":
+    "الزبون الذي انضم قبل تغيير إشعار الخصوصية يظهر باسمه فقط: فقد قيل له إن المقهى لا يرى رقمه ولا بريده الإلكتروني.",
+  "Search customers": "البحث في الزبائن",
   "Part of a name, or a full email address, or a full mobile number such as 70 123 456.": "جزء من اسم، أو بريد إلكتروني كامل، أو رقم جوال كامل مثل ⁦70 123 456⁩.",
   Search: "بحث",
   "Show all": "عرض الكل",
@@ -24,9 +24,9 @@ const AR = {
   "No name given": "لا اسم",
   "Not shared": "غير مُشارَك",
   None: "لا يوجد",
-  "Members, page {page} of {pages}": "الأعضاء، الصفحة {page} من {pages}",
-  "No members yet. Customers who sign up with your café's QR code appear here.": "لا أعضاء بعد. يظهر هنا الزبائن الذين يسجّلون برمز QR الخاص بمقهاك.",
-  "No members match this search.": "لا أعضاء يطابقون هذا البحث.",
+  "Customers, page {page} of {pages}": "الزبائن، الصفحة {page} من {pages}",
+  "No customers yet. People who sign up with your café's QR code appear here.": "لا زبائن بعد. يظهر هنا من يسجّلون برمز QR الخاص بمقهاك.",
+  "No customers match this search.": "لا زبائن يطابقون هذا البحث.",
   Pages: "الصفحات",
   Previous: "السابقة",
   Next: "التالية",
@@ -37,23 +37,23 @@ const AR = {
   "Confirm a number only when you know that the card's holder owns it: the dispute is then cleared. The counter takes the number again once that card has been scanned by its QR code at least once.":
     "أكّد الرقم فقط إذا كنت تعرف أن صاحب البطاقة هو صاحب الرقم: عندها يُزال النزاع. ويقبل الكاونتر الرقم من جديد بعد أن تُمسح تلك البطاقة برمز QR الخاص بها مرة واحدة على الأقل.",
   "Confirm the number": "تأكيد الرقم",
-  "Confirm the number of {name}": "تأكيد الرقم للعضو {name}",
+  "Confirm the number of {name}": "تأكيد الرقم للزبون {name}",
   "Yes, it is their number": "نعم، هذا رقمه",
   "Yes, it is their number: {name}": "نعم، هذا رقمه: {name}",
-  "Confirm the number of the member who joined on {date}": "تأكيد الرقم للعضو الذي انضم في {date}",
-  "Yes, it is their number: the member who joined on {date}": "نعم، هذا رقمه: العضو الذي انضم في {date}",
+  "Confirm the number of the customer who joined on {date}": "تأكيد الرقم للزبون الذي انضم في {date}",
+  "Yes, it is their number: the customer who joined on {date}": "نعم، هذا رقمه: الزبون الذي انضم في {date}",
   "The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.":
     "تم تأكيد الرقم وأُزيل النزاع عنه. إذا لم تُمسح هذه البطاقة في الكاونتر من قبل، فامسح رمز QR الخاص بها مرة واحدة: بعدها تعمل الأختام بالرقم.",
   Actions: "الإجراءات",
-  "Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.":
-    "حذف العضو لا يمكن التراجع عنه: تُفقد بطاقته وأختامه وأي مكافأة مستحقة له. تبقى بطاقته في المحفظة على هاتفه لكنها لا تُحدَّث بعد ذلك، وتُرفض أي زيارة تُمسح بها.",
-  "Delete member": "حذف العضو",
-  "Delete member: {name}": "حذف العضو: {name}",
-  "Delete member: joined on {date}": "حذف العضو: انضم في {date}",
+  "Deleting a customer cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.":
+    "حذف الزبون لا يمكن التراجع عنه: تُفقد بطاقته وأختامه وأي مكافأة مستحقة له. تبقى بطاقته في المحفظة على هاتفه لكنها لا تُحدَّث بعد ذلك، وتُرفض أي زيارة تُمسح بها.",
+  "Delete customer": "حذف الزبون",
+  "Delete customer: {name}": "حذف الزبون: {name}",
+  "Delete customer: joined on {date}": "حذف الزبون: انضم في {date}",
   "Yes, delete for good": "نعم، احذف نهائياً",
   "Yes, delete for good: {name}": "نعم، احذف نهائياً: {name}",
   "Yes, delete for good: joined on {date}": "نعم، احذف نهائياً: انضم في {date}",
-  "The member is deleted.": "تم حذف العضو.",
+  "The customer is deleted.": "تم حذف الزبون.",
 } as const;
 
 /** The id of the text that says what deleting a member does, read with each of its buttons. */
@@ -62,8 +62,8 @@ const DELETE_HINT = "members-delete-hint";
 const DISPUTE_HINT = "members-dispute-hint";
 
 const FOUND = {
-  en: { one: "{n} member.", other: "{n} members." },
-  ar: { one: "عضو واحد.", two: "عضوان.", few: "{n} أعضاء.", other: "{n} عضواً." },
+  en: { one: "{n} customer.", other: "{n} customers." },
+  ar: { one: "زبون واحد.", two: "زبونان.", few: "{n} زبائن.", other: "{n} زبوناً." },
 };
 
 /** `onConfirm`, for the owner only: confirms that a disputed number is this member's. `onDelete`: deletes the member, for good. */
@@ -74,12 +74,12 @@ function Row({ member, pending, onConfirm, onDelete }: { member: Member; pending
   const joined = dateFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(member.joinedAt));
   const named =
     member.name === null
-      ? { name: t("Confirm the number of the member who joined on {date}", { date: joined }), confirmName: t("Yes, it is their number: the member who joined on {date}", { date: joined }) }
+      ? { name: t("Confirm the number of the customer who joined on {date}", { date: joined }), confirmName: t("Yes, it is their number: the customer who joined on {date}", { date: joined }) }
       : { name: t("Confirm the number of {name}", { name: member.name }), confirmName: t("Yes, it is their number: {name}", { name: member.name }) };
   const deleteNamed =
     member.name === null
-      ? { name: t("Delete member: joined on {date}", { date: joined }), confirmName: t("Yes, delete for good: joined on {date}", { date: joined }) }
-      : { name: t("Delete member: {name}", { name: member.name }), confirmName: t("Yes, delete for good: {name}", { name: member.name }) };
+      ? { name: t("Delete customer: joined on {date}", { date: joined }), confirmName: t("Yes, delete for good: joined on {date}", { date: joined }) }
+      : { name: t("Delete customer: {name}", { name: member.name }), confirmName: t("Yes, delete for good: {name}", { name: member.name }) };
   return (
     // Each cell names its column (`data-label`): below the wide layout a row is a card, its cells labelled lines (styles.css).
     <tr>
@@ -102,7 +102,7 @@ function Row({ member, pending, onConfirm, onDelete }: { member: Member; pending
       </td>
       {onDelete === undefined ? null : (
         <td data-label={t("Actions")}>
-          <ConfirmButton label={t("Delete member")} confirmLabel={t("Yes, delete for good")} {...deleteNamed} pending={pending} onConfirm={onDelete} describedBy={DELETE_HINT} />
+          <ConfirmButton label={t("Delete customer")} confirmLabel={t("Yes, delete for good")} {...deleteNamed} pending={pending} onConfirm={onDelete} describedBy={DELETE_HINT} />
         </td>
       )}
     </tr>
@@ -215,7 +215,7 @@ export function MembersPage({
         <FormError message={error} />
         {deletePath === undefined || items.length === 0 ? null : (
           <p id={DELETE_HINT} className="page-intro">
-            {t("Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.")}
+            {t("Deleting a customer cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.")}
           </p>
         )}
         {items.some((member) => member.phoneDisputedAt !== null) ? (
@@ -225,11 +225,11 @@ export function MembersPage({
           </p>
         ) : null}
         {items.length === 0 ? (
-          <p className="empty">{query === "" ? t("No members yet. Customers who sign up with your café's QR code appear here.") : t("No members match this search.")}</p>
+          <p className="empty">{query === "" ? t("No customers yet. People who sign up with your café's QR code appear here.") : t("No customers match this search.")}</p>
         ) : (
           <div className="table-scroll">
             <table className="members-table">
-              <caption>{t("Members, page {page} of {pages}", { page: String(page), pages: String(pages) })}</caption>
+              <caption>{t("Customers, page {page} of {pages}", { page: String(page), pages: String(pages) })}</caption>
               <thead>
                 <tr>
                   <th scope="col">{t("Name")}</th>
@@ -298,11 +298,11 @@ export function MembersPage({
     <section aria-labelledby="members-page-title">
       {back}
       <h2 id="members-page-title" tabIndex={-1} data-focus-after-change>
-        {cafeName === undefined ? t("Members") : t("Members of {name}", { name: cafeName })}
+        {cafeName === undefined ? t("Customers") : t("Customers of {name}", { name: cafeName })}
       </h2>
       <p className="page-intro">
         {t("Everyone with a loyalty card here, newest first. Search with part of a name, or with a full email address or mobile number.")}{" "}
-        {t("A member who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.")}
+        {t("A customer who joined before the privacy notice changed shows only their name: they were told the café does not see their number or email.")}
       </p>
       <form
         ref={form}
@@ -315,7 +315,7 @@ export function MembersPage({
         }}
       >
         <Field
-          label={t("Search members")}
+          label={t("Search customers")}
           name="query"
           type="text"
           autoComplete="off"
@@ -344,7 +344,7 @@ export function MembersPage({
         </div>
       </form>
       {/* Always in the page, also while the list loads again after a deletion, so its text is announced when it changes. */}
-      <Notice>{deleted ? t("The member is deleted.") : confirmedOn === request ? t("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.") : null}</Notice>
+      <Notice>{deleted ? t("The customer is deleted.") : confirmedOn === request ? t("The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.") : null}</Notice>
       {content}
     </section>
   );

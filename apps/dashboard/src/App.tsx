@@ -52,7 +52,7 @@ const AR = {
   Review: "المراجعة",
   Inbox: "الوارد",
   Results: "النتائج",
-  Members: "الأعضاء",
+  Customers: "الزبائن",
   Account: "الحساب",
   Dashboard: "لوحة التحكم",
   Admin: "الإدارة",
@@ -70,15 +70,15 @@ const AR = {
   "New customers cannot join from your signup QR. Your counter still records stamps and rewards for existing cards. Contact us to reactivate it.":
     "لا يمكن لزبائن جدد الانضمام عبر رمز QR للتسجيل. لا يزال الكاونتر يسجّل الأختام والمكافآت للبطاقات الحالية. تواصل معنا لإعادة تفعيل الخطة.",
   "Busy and quiet hours": "ساعات الذروة والهدوء",
-  "Members only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time. Updated every hour.":
-    "الأعضاء فقط: الزيارات المسجّلة ببطاقة ولاء خلال آخر {weeks} أسابيع، حسب ساعة حدوثها بتوقيت المقهى. تُحدَّث كل ساعة.",
-  "Members only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time ({zone}). Updated every hour.":
-    "الأعضاء فقط: الزيارات المسجّلة ببطاقة ولاء خلال آخر {weeks} أسابيع، حسب ساعة حدوثها بتوقيت المقهى ({zone}). تُحدَّث كل ساعة.",
+  "Customers only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time. Updated every hour.":
+    "الزبائن فقط: الزيارات المسجّلة ببطاقة ولاء خلال آخر {weeks} أسابيع، حسب ساعة حدوثها بتوقيت المقهى. تُحدَّث كل ساعة.",
+  "Customers only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time ({zone}). Updated every hour.":
+    "الزبائن فقط: الزيارات المسجّلة ببطاقة ولاء خلال آخر {weeks} أسابيع، حسب ساعة حدوثها بتوقيت المقهى ({zone}). تُحدَّث كل ساعة.",
   "Could not load the busy and quiet hours: {message} This page tries again in 5 minutes.": "تعذّر تحميل ساعات الذروة والهدوء: {message} ستحاول هذه الصفحة مجدداً بعد 5 دقائق.",
   "Could not update these hours: {message} Showing the last ones loaded; this page tries again in 5 minutes.":
     "تعذّر تحديث هذه الساعات: {message} نعرض آخر ما حُمّل؛ ستحاول هذه الصفحة مجدداً بعد 5 دقائق.",
-  "No member visits in the last {weeks} weeks yet.": "لا زيارات أعضاء خلال آخر {weeks} أسابيع بعد.",
-  "Member visits by hour and weekday": "زيارات الأعضاء حسب الساعة ويوم الأسبوع",
+  "No customer visits in the last {weeks} weeks yet.": "لا زيارات زبائن خلال آخر {weeks} أسابيع بعد.",
+  "Customer visits by hour and weekday": "زيارات الزبائن حسب الساعة ويوم الأسبوع",
   Hour: "الساعة",
   Quiet: "هادئ",
   Busy: "مزدحم",
@@ -100,7 +100,7 @@ const AR = {
   "Could not check your messages: {message}": "تعذّر التحقق من رسائلك: {message}",
   "Could not check your counter phones: {message}": "تعذّر التحقق من هواتف الكاونتر: {message}",
   "This month so far": "هذا الشهر حتى الآن",
-  "Member visits": "زيارات الأعضاء",
+  "Customer visits": "زيارات الزبائن",
   "Customers won back": "زبائن مسترجَعون",
   "Quiet-hour visits": "زيارات ساعات الهدوء",
   "Rewards redeemed": "المكافآت المستبدلة",
@@ -125,7 +125,7 @@ const DAILY_PAGES = [
 ] as const;
 const MORE_PAGES = [
   { path: "/results", label: "Results" },
-  { path: "/members", label: "Members" },
+  { path: "/members", label: "Customers" },
   { path: "/cafe", label: "Café" },
   { path: "/campaigns", label: "Campaigns" },
   { path: "/staff", label: "Staff" },
@@ -143,7 +143,7 @@ const OWNER_PAGES = [
   { path: "/review", label: "Review" },
   { path: "/inbox", label: "Inbox" },
   { path: "/results", label: "Results" },
-  { path: "/members", label: "Members" },
+  { path: "/members", label: "Customers" },
   { path: "/account", label: "Account" },
 ] as const;
 
@@ -280,8 +280,8 @@ function VisitHours() {
       <h3 id="visit-hours-title">{t("Busy and quiet hours")}</h3>
       <p className="hint">
         {data === null
-          ? t("Members only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time. Updated every hour.", weeks)
-          : t("Members only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time ({zone}). Updated every hour.", {
+          ? t("Customers only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time. Updated every hour.", weeks)
+          : t("Customers only: visits recorded with a loyalty card over the last {weeks} weeks, by the hour they happened in café time ({zone}). Updated every hour.", {
               ...weeks,
               zone: data.timeZone,
             })}
@@ -302,11 +302,11 @@ function VisitHours() {
           <PageStatus state={state} onRetry={retry} />
         ) : null
       ) : shown.length === 0 ? (
-        <p className="empty">{t("No member visits in the last {weeks} weeks yet.", weeks)}</p>
+        <p className="empty">{t("No customer visits in the last {weeks} weeks yet.", weeks)}</p>
       ) : (
         <div className="visit-hours">
           <table>
-            <caption className="visually-hidden">{t("Member visits by hour and weekday")}</caption>
+            <caption className="visually-hidden">{t("Customer visits by hour and weekday")}</caption>
             <thead>
               <tr>
                 <th scope="col">{t("Hour")}</th>
@@ -446,7 +446,7 @@ function FirstMonth() {
         <ul className="stats">
           {(
             [
-              ["Member visits", state.data.memberVisits],
+              ["Customer visits", state.data.memberVisits],
               ["Customers won back", state.data.customersWonBack],
               ["Quiet-hour visits", state.data.quietHourVisits],
               ["Rewards redeemed", state.data.rewardRedemptions],

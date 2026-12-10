@@ -69,7 +69,7 @@ describe("MembersPage", () => {
     expect(within(row ?? document.body).getByText("member@example.com")).toBeInTheDocument();
     const hidden = screen.getByText("Older Member").closest("tr") ?? document.body;
     expect(within(hidden).getAllByText("Not shared")).toHaveLength(2);
-    expect(screen.getByText("60 members.")).toBeInTheDocument();
+    expect(screen.getByText("60 customers.")).toBeInTheDocument();
     // POST, so nothing searched is in an address.
     expect(sent(fetch, 0)).toEqual({ path: "/api/members", method: "POST", body: { query: "", page: 1 } });
 
@@ -118,7 +118,7 @@ describe("MembersPage", () => {
     });
     expect(sent(fetch as unknown as ReturnType<typeof stubMembers>, 2)).toEqual({ path: "/api/members", method: "POST", body: { query: "", page: 1 } });
     expect(screen.queryByText(/^Number disputed since /)).toBeNull();
-    expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Customers" })).toHaveFocus();
   });
 
   it("names each member's button apart, and drops the notice with the next search", async () => {
@@ -130,13 +130,13 @@ describe("MembersPage", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
-    const asks = await screen.findAllByRole("button", { name: /^Confirm the number of the member who joined on / });
+    const asks = await screen.findAllByRole("button", { name: /^Confirm the number of the customer who joined on / });
     expect(new Set(asks.map((button) => button.getAttribute("aria-label"))).size).toBe(2);
     fireEvent.click(asks[0] ?? document.body);
-    fireEvent.click(screen.getByRole("button", { name: /^Yes, it is their number: the member who joined on / }));
+    fireEvent.click(screen.getByRole("button", { name: /^Yes, it is their number: the customer who joined on / }));
     const notice = "The number is confirmed and its dispute is cleared. If this card was never scanned at the counter, scan its QR code once: after that, stamps by number work.";
     expect(await screen.findByText(notice)).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "other" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search customers" }), { target: { value: "other" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.queryByText(notice)).toBeNull();
   });
@@ -170,7 +170,7 @@ describe("MembersPage", () => {
     render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
     fireEvent.click(await screen.findByRole("button", { name: "Confirm the number of Test Member" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "again" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search customers" }), { target: { value: "again" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/^Number disputed since .*25/)).toBeInTheDocument();
     answerClear(new Response(null, { status: 204 }));
@@ -210,7 +210,7 @@ describe("MembersPage", () => {
     vi.stubGlobal("fetch", fetch);
     render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
     const ask = await screen.findByRole("button", { name: "Confirm the number of Test Member" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "stale" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search customers" }), { target: { value: "stale" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(ask);
     fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
@@ -235,7 +235,7 @@ describe("MembersPage", () => {
       if (path.endsWith("/clear")) {
         asked = true;
         named.push(JSON.parse(init?.body as string));
-        return Promise.resolve(new Response(JSON.stringify({ code: "CONFLICT", message: "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.", retryable: false }), { status: 409, headers: { "content-type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ code: "CONFLICT", message: "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this customer's.", retryable: false }), { status: 409, headers: { "content-type": "application/json" } }));
       }
       return Promise.resolve(respond({ items: [{ ...shared, phoneDisputedAt: asked ? "2026-11-25T09:00:00.000Z" : "2026-11-20T09:00:00.000Z" }], total: 1, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }));
     });
@@ -243,7 +243,7 @@ describe("MembersPage", () => {
     render(<MembersPage endpoint="/api/members" clearDisputePath={(cardId) => `/api/members/${cardId}/phone-dispute/clear`} />);
     fireEvent.click(await screen.findByRole("button", { name: "Confirm the number of Test Member" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, it is their number: Test Member" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this customer's.");
     // The newer dispute is shown, with its button, and nothing says the number is confirmed.
     expect(await screen.findByText(/^Number disputed since .*25/)).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(3);
@@ -270,33 +270,33 @@ describe("MembersPage", () => {
     vi.stubGlobal("fetch", fetch);
     render(<MembersPage endpoint="/api/members" deletePath={(cardId) => `/api/members/${cardId}`} />);
     const row = (await screen.findByText("Test Member")).closest("tr") ?? document.body;
-    expect(screen.getByText("2 members.")).toBeInTheDocument();
+    expect(screen.getByText("2 customers.")).toBeInTheDocument();
     // Every member has its own button, named apart: by name, or by when they joined.
-    const asks = screen.getAllByRole("button", { name: /^Delete member: / });
-    expect(asks.map((button) => button.getAttribute("aria-label"))).toEqual(["Delete member: Test Member", expect.stringMatching(/^Delete member: joined on /) as string]);
-    expect(asks.every((button) => button.textContent === "Delete member")).toBe(true);
-    const ask = within(row).getByRole("button", { name: "Delete member: Test Member" });
-    expect(ask).toHaveAccessibleDescription("Deleting a member cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.");
+    const asks = screen.getAllByRole("button", { name: /^Delete customer: / });
+    expect(asks.map((button) => button.getAttribute("aria-label"))).toEqual(["Delete customer: Test Member", expect.stringMatching(/^Delete customer: joined on /) as string]);
+    expect(asks.every((button) => button.textContent === "Delete customer")).toBe(true);
+    const ask = within(row).getByRole("button", { name: "Delete customer: Test Member" });
+    expect(ask).toHaveAccessibleDescription("Deleting a customer cannot be undone: their card, their stamps and any reward due are lost. Their wallet pass stays on their phone but no longer updates, and a visit scanned with it is refused.");
     fireEvent.click(ask);
     // Nothing is sent before the second step, which can be cancelled.
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
     expect(fetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(row).getByRole("button", { name: "Delete member: Test Member" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Delete customer: Test Member" }));
     const confirm = within(row).getByRole("button", { name: "Yes, delete for good: Test Member" });
     expect(confirm).toHaveClass("danger");
     fireEvent.click(confirm);
-    expect(await screen.findByText("The member is deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("The customer is deleted.")).toBeInTheDocument();
     const [path, init] = fetch.mock.calls[1] ?? [];
     expect({ path, method: init?.method, body: init?.body }).toEqual({ path: `/api/members/${shared.cardId}`, method: "DELETE", body: "{}" });
     // The member is off the list and the count; the list is then loaded again; focus is on the page's heading.
     expect(screen.queryByText("Test Member")).toBeNull();
-    expect(screen.getByText("1 member.")).toBeInTheDocument();
+    expect(screen.getByText("1 customer.")).toBeInTheDocument();
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledTimes(3);
     });
-    expect(screen.getByRole("heading", { name: "Members" })).toHaveFocus();
-    expect(screen.getByText("The member is deleted.")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("heading", { name: "Customers" })).toHaveFocus();
+    expect(screen.getByText("The customer is deleted.")).toHaveAttribute("role", "status");
   });
 
   it("says when the member was already deleted elsewhere, and loads the list again without them", async () => {
@@ -304,7 +304,7 @@ describe("MembersPage", () => {
     const fetch = vi.fn((path: string, init?: RequestInit) => {
       if (init?.method === "DELETE" && path.includes("/members/")) {
         gone = true;
-        const body = { code: "NOT_FOUND", message: "This member's card does not exist. Reload the page to see the current list.", retryable: false };
+        const body = { code: "NOT_FOUND", message: "This customer's card does not exist. Reload the page to see the current list.", retryable: false };
         return Promise.resolve(new Response(JSON.stringify(body), { status: 404, headers: { "content-type": "application/json" } }));
       }
       return Promise.resolve(respond({ items: gone ? [older] : [shared, older], total: gone ? 1 : 2, query: "", page: 1, pageSize: MEMBERS_PAGE_SIZE }));
@@ -313,16 +313,16 @@ describe("MembersPage", () => {
     // The operator's page, at the café's own address.
     const cafe = "0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d";
     render(<MembersPage endpoint={`/api/admin/cafes/${cafe}/members`} cafeName="Fake Café" deletePath={(cardId) => `/api/admin/cafes/${cafe}/members/${cardId}`} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Delete member: Test Member" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete customer: Test Member" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete for good: Test Member" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This member's card does not exist. Reload the page to see the current list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This customer's card does not exist. Reload the page to see the current list.");
     await waitFor(() => {
       expect(screen.queryByText("Test Member")).toBeNull();
     });
     expect(fetch.mock.calls[1]?.[0]).toBe(`/api/admin/cafes/${cafe}/members/${shared.cardId}`);
-    expect(screen.queryByText("The member is deleted.")).toBeNull();
+    expect(screen.queryByText("The customer is deleted.")).toBeNull();
     // The operator deletes, but never confirms a number.
-    expect(screen.getByRole("button", { name: "Delete member: Older Member" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete customer: Older Member" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Confirm the number/ })).toBeNull();
   });
 
@@ -330,7 +330,7 @@ describe("MembersPage", () => {
     stubMembers();
     render(<MembersPage endpoint="/api/members" />);
     await screen.findByText("Test Member");
-    expect(screen.queryByRole("button", { name: /^Delete member/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete customer/ })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
   });
 
@@ -346,11 +346,11 @@ describe("MembersPage", () => {
   it("searches from the first page, says when nothing matches, and Show all clears the search and focuses the box", async () => {
     const fetch = stubMembers();
     render(<MembersPage endpoint="/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members" cafeName="Fake Café" />);
-    expect(await screen.findByRole("heading", { name: "Members of Fake Café" })).toBeInTheDocument();
-    const box = screen.getByRole("textbox", { name: "Search members" });
+    expect(await screen.findByRole("heading", { name: "Customers of Fake Café" })).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Search customers" });
     fireEvent.change(box, { target: { value: "  nobody " } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("No members match this search.")).toBeInTheDocument();
+    expect(await screen.findByText("No customers match this search.")).toBeInTheDocument();
     expect(sent(fetch, 1)).toEqual({ path: "/api/admin/cafes/0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1d/members", method: "POST", body: { query: "nobody", page: 1 } });
 
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
@@ -369,7 +369,7 @@ describe("MembersPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     await screen.findByText("Page 2 of 3");
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Search members" }), { target: { value: "slow" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search customers" }), { target: { value: "slow" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledTimes(3);

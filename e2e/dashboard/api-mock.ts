@@ -21,7 +21,7 @@ export const reply =
   (route) =>
     json === undefined ? route.fulfill({ status }) : route.fulfill({ status, json });
 
-/** Member visits of four weeks, none unless `visits` gives them. */
+/** Customer visits of four weeks, none unless `visits` gives them. */
 export const visitHours = (visits: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0))) => ({
   timeZone: "Asia/Beirut",
   from: "2026-09-11T08:00:00.000Z",

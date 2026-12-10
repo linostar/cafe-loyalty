@@ -212,7 +212,7 @@ describe("the Members page", () => {
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toEqual({
       code: "CONFLICT",
-      message: "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this member's.",
+      message: "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this customer's.",
       retryable: false,
     });
     expect(await disputedAt()).toBe(second);
