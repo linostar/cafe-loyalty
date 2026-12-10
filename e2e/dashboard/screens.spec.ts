@@ -69,6 +69,21 @@ const SIGNED_IN = {
     running: [campaign("8b1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", "Quiet afternoons", [1, 2, 3, 4], 900, 1020)],
     ended: [{ ...campaign("8b1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", "Opening week", [1, 2, 3, 4, 5, 6, 7], 0, 1440), endedAt: "2026-10-05T08:00:00.000Z" }],
   }),
+  // The widest rows: a message of the longest length with four-digit counts, one still going out and one waiting (fake data only).
+  "GET /api/notifications": reply(200, {
+    items: [
+      { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", text: "Fake test message. ".repeat(8).slice(0, 150), state: "sent", sendDay: "2026-10-07", sentAt: "2026-10-07T07:00:00.000Z", recipients: 9999, notified: 9999 },
+      { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f02", text: "Fake message going out", state: "sending", sendDay: "2026-10-08", sentAt: "2026-10-08T07:00:00.000Z", recipients: null, notified: null },
+      { id: "6a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f03", text: "Fake message waiting", state: "waiting", sendDay: "2026-10-09", sentAt: null, recipients: null, notified: null },
+    ],
+    total: 3,
+    page: 1,
+    pageSize: 20,
+    audience: 9999,
+    timeZone: "Asia/Beirut",
+    blocked: "none",
+    nextSendAt: null,
+  }),
   "GET /api/staff": reply(200, {
     staff: [
       { id: "9c1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f01", name: "Rami", revoked: false, createdAt: "2026-09-01T08:00:00.000Z" },
@@ -139,7 +154,7 @@ const ADMIN = {
   }),
 };
 
-const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"] as const;
+const OWNER_PATHS = ["/", "/cafe", "/cafe/print-qr", "/campaigns", "/notifications", "/staff", "/devices", "/review", "/inbox", "/results", "/members", "/account"] as const;
 
 /** A new café's Home, in its setup wizard (D1), and a set-up one's with the checklist of what is left (D22). */
 const NEW_CAFE = { ...SIGNED_IN, "GET /api/cafe": reply(200, { ...CAFE, cafe: { ...CAFE.cafe, setupFinishedAt: null, signupQrPrintedAt: null } }) };
