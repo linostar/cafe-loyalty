@@ -2,6 +2,7 @@ import { createPrivateKey, createSign } from "node:crypto";
 import { formatUsd, isSilhouetteShape, plural, type Plural } from "@cafe-loyalty/shared";
 import { z } from "zod";
 import { cafeLogoPath, stampPicturePath, type CafeBranding } from "./branding.js";
+import type { CardMessage } from "./messages.js";
 import { offerKey, type CardOffer } from "./offers.js";
 
 /**
@@ -26,6 +27,9 @@ export const PASS_TEXT = {
     passOfferDetails: "{days}, {hours}, on {items}.",
     passOfferEveryDay: "Every day",
     passOfferAllDay: "all day",
+    passMessageLabel: "Message from the café",
+    passMessageChange: "%@",
+    passMessageNew: "New message",
     passWinBackHeadline: "Welcome back · {discount} off",
     passWinBackDetails: "On your next visit, until {date}.",
     passFeedbackLabel: "How was your visit?",
@@ -53,6 +57,9 @@ export const PASS_TEXT = {
     passOfferDetails: "{days}، {hours}، على {items}.",
     passOfferEveryDay: "كل يوم",
     passOfferAllDay: "طوال اليوم",
+    passMessageLabel: "رسالة من المقهى",
+    passMessageChange: "%@",
+    passMessageNew: "رسالة جديدة",
     passWinBackHeadline: "أهلاً بعودتك · خصم {discount}",
     passWinBackDetails: "في زيارتك القادمة، حتى {date}.",
     passFeedbackLabel: "كيف كانت زيارتك؟",
@@ -83,6 +90,13 @@ const LOCALES = { ar: "ar-LB", en: "en-US" } as const;
 /** A local minute of the day as 24-hour time; the end of the day (1440) is 00:00, as the dashboard shows it. */
 const clock = (minute: number): string => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 
+/** A stored day (YYYY-MM-DD) as "10 December" in Latin digits, read as a UTC date: the café's time zone already chose the day. */
+const dayText = (lang: "ar" | "en", day: string): string =>
+  new Intl.DateTimeFormat(`${LOCALES[lang]}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+
+/** A café's message in one language, the same on Apple and Google passes: the day it was sent, then its text. */
+export const messageText = (lang: "ar" | "en", message: CardMessage): string => `${dayText(lang, message.sentDay)} · ${message.body}`;
+
 /**
  * An offer's text in one language (AC 14), the same on Apple and Google passes: the headline ("Afternoon espresso · 20%
  * off", "Welcome back · 15% off"), which is what notifies, and its details (a campaign's days, hours and order types,
@@ -94,9 +108,7 @@ export function offerText(lang: "ar" | "en", offer: CardOffer): { headline: stri
   // In Latin digits in both languages, like the hours.
   const discount = offer.discount.kind === "percent" ? `${String(offer.discount.value)}%` : formatUsd(offer.discount.value, "en");
   if (offer.kind === "win_back") {
-    // The day as stored, read as a UTC date: the café's time zone already chose it.
-    const date = new Intl.DateTimeFormat(`${locale}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${offer.lastDay}T00:00:00Z`));
-    return { headline: text.passWinBackHeadline.replace("{discount}", discount), details: text.passWinBackDetails.replace("{date}", date) };
+    return { headline: text.passWinBackHeadline.replace("{discount}", discount), details: text.passWinBackDetails.replace("{date}", dayText(lang, offer.lastDay)) };
   }
   const list = (items: readonly string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });

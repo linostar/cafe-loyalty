@@ -1,7 +1,8 @@
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { CardMessage } from "./messages.js";
 import type { CardOffer } from "./offers.js";
-import { PASS_TEXT, googleClassId, googleLoyaltyClass, googleLoyaltyObject, googleObjectId, googleOfferMessage, offerText, signJwt, stampsText } from "./wallet.js";
+import { PASS_TEXT, googleClassId, googleLoyaltyClass, googleLoyaltyObject, googleObjectId, googleOfferMessage, messageText, offerText, signJwt, stampsText } from "./wallet.js";
 
 const ISSUER = "3388000000012345678";
 const PUBLIC_URL = "https://card.example.test";
@@ -70,6 +71,16 @@ describe("win-back offer text", () => {
     expect(offerText("en", WIN_BACK)).toEqual({ headline: "Welcome back · 15% off", details: "On your next visit, until October 24." });
     expect(offerText("ar", WIN_BACK)).toEqual({ headline: "أهلاً بعودتك · خصم 15%", details: "في زيارتك القادمة، حتى 24 تشرين الأول." });
     expect(googleOfferMessage(WIN_BACK)).toMatchObject({ id: `winback-${WIN_BACK.offerId}`, body: "Welcome back · 15% off", messageType: "TEXT_AND_NOTIFY" });
+  });
+});
+
+describe("message text", () => {
+  const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
+
+  it("writes a message as its send date and its text, in each language", () => {
+    expect(messageText("en", MESSAGE)).toBe("10 December · Closed on Friday");
+    // The same Arabic locale as the win-back date above, whose months are the Levantine ones.
+    expect(messageText("ar", MESSAGE)).toBe("10 كانون الأول · Closed on Friday");
   });
 });
 

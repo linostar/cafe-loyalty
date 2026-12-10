@@ -67,6 +67,7 @@ export {
   googleObjectId,
   googleOfferMessage,
   googleServiceAccountSchema,
+  messageText,
   offerText,
   signJwt,
   stampPictureUrl,

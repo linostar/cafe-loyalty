@@ -1,5 +1,5 @@
 import { arabicOr, isSilhouetteShape } from "@cafe-loyalty/shared";
-import { feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardOffer, loadFeedbackRequest, loadStampMask, withCafe, withLookup, type Database } from "@cafe-loyalty/db";
+import { feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardMessage, loadCardOffer, loadFeedbackRequest, loadStampMask, withCafe, withLookup, type Database } from "@cafe-loyalty/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { sql, type Kysely } from "kysely";
 import { APPLE_PASS_LAYOUT_VERSION, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
@@ -201,6 +201,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
         stampMask: isSilhouetteShape(cafe.stampShape) ? await loadStampMask(trx, pass.cafe_id, cafe.stampShape) : undefined,
         program,
         offers: await loadCardOffer(trx, pass.card_id),
+        message: await loadCardMessage(trx, pass.card_id),
         feedback: await loadFeedbackRequest(trx, pass.card_id),
       };
     });
@@ -224,6 +225,7 @@ export function passkitRoutes(app: FastifyInstance, options: PasskitRoutesOption
           : { stampsRequired: found.program.stamps_required, rewardNameAr: arabicOr(found.program.reward_name_ar, found.program.reward_name_en), rewardNameEn: found.program.reward_name_en },
       qr: current ? signCardQr(options.secrets, { cardId: pass.card_id, cafeId: pass.cafe_id, epoch: pass.epoch }) : null,
       offers: found.offers,
+      message: current ? found.message : undefined,
       feedbackUrl: current && found.feedback !== undefined ? feedbackUrl(options.publicUrl, options.secrets, found.feedback) : undefined,
       reviewUrl: found.cafe.reviewUrl,
     });

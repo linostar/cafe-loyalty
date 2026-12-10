@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
-import { APPLE_PASS_LAYOUT_VERSION, offerText, stampsText, type CardOffer } from "@cafe-loyalty/db";
+import { APPLE_PASS_LAYOUT_VERSION, messageText, offerText, stampsText, type CardMessage, type CardOffer } from "@cafe-loyalty/db";
 import type { CardColors, StampShape } from "@cafe-loyalty/shared";
 import { PKPass } from "passkit-generator";
 import sharp from "sharp";
@@ -48,6 +48,8 @@ export interface ApplePassContent {
   qr: string | null;
   /** What the card shows of offers (loadCardOffer). */
   offers: { optedIn: boolean; offer: CardOffer | undefined };
+  /** The café's message the card shows (loadCardMessage), if it has one. */
+  message: CardMessage | undefined;
   /** The feedback page of the card's latest feedback request (feedbackUrl, AC 37), if it has one. */
   feedbackUrl: string | undefined;
   /** The café's Google review link (cafes.google_review_url), or null without one: on every current pass (AC 37). */
@@ -110,6 +112,7 @@ function passStrings(lang: Lang, content: ApplePassContent): Record<string, stri
   const reward = program === undefined ? undefined : lang === "ar" ? program.rewardNameAr : program.rewardNameEn;
   // A voided pass says so in short on its front, where Wallet cuts long text, and in full on its back.
   const moved = content.qr === null;
+  const message = moved ? undefined : content.message;
   const strings: Record<string, string> = {
     description: t(lang, "passDescription", { cafe: content.cafeName }),
     ...(moved ? { moved_label: t(lang, "passMovedLabel"), moved_value: t(lang, "passMovedValue") } : {}),
@@ -121,6 +124,9 @@ function passStrings(lang: Lang, content: ApplePassContent): Record<string, stri
     // The name as a string of its own, so no name can be read as another field's key.
     ...(content.holderName === null || moved ? {} : { holder_value: content.holderName }),
     ...offerStrings(lang, content.offers.offer),
+    ...(message === undefined
+      ? {}
+      : { message_label: t(lang, "passMessageLabel"), message_value: messageText(lang, message), message_change: t(lang, "passMessageChange") }),
     ...(content.feedbackUrl === undefined ? {} : { feedback_label: t(lang, "passFeedbackLabel"), feedback_value: `${t(lang, "passFeedbackText")}\n${content.feedbackUrl}` }),
     ...(content.reviewUrl === null ? {} : { review_label: t(lang, "passReviewLabel"), review_value: `${t(lang, "passReviewText")}\n${content.reviewUrl}` }),
   };
@@ -161,6 +167,18 @@ function offerFields(content: ApplePassContent) {
 }
 
 /**
+ * A card's message field, on the back of its pass below the stamps, only while the card has a message and the pass is
+ * current. Like an offer's field it has a changeMessage only when the message may notify (CardMessage.mayNotify).
+ */
+function messageFields(content: ApplePassContent) {
+  const { message } = content;
+  if (message === undefined || content.qr === null) {
+    return [];
+  }
+  return [{ key: "message", label: "message_label", value: "message_value", ...(message.mayNotify ? { changeMessage: "message_change" } : {}) }];
+}
+
+/**
  * The reward and the offer start-aligned in their row under the strip (left in English, right in Arabic), label and
  * value alike. A store card shows secondary and auxiliary fields in one row, so with an offer they sit side by side.
  */
@@ -196,8 +214,8 @@ async function strips(content: ApplePassContent, required: number): Promise<Reco
 /**
  * A signed .pkpass of a card (AC 10): a strip picturing its stamps (no count or label on the front; the back says
  * them in words), the reward and the card's QR, updated through the PassKit web service at `${publicUrl}/passkit`
- * (AC 11). Only the offer field can have a changeMessage (offerFields), so stamp updates are silent: lock-screen
- * notifications are kept for offers, at most one a day (AC 14). Sharing is off: the pass carries the card's QR. A
+ * (AC 11). Only the offer field and the message field can have a changeMessage (offerFields, messageFields), so stamp
+ * updates are silent: lock-screen notifications are kept for offers and messages (AC 14). Sharing is off: the pass carries the card's QR. A
  * voided pass (moved) says so in place of the strip; a card without a program has no stamps to show.
  */
 export async function buildApplePass(config: ApplePassConfig, publicUrl: string, content: ApplePassContent): Promise<Buffer> {
@@ -230,6 +248,7 @@ export async function buildApplePass(config: ApplePassConfig, publicUrl: string,
       // review link is always there (never gated on a visit or its feedback).
       backFields: [
         ...(program === undefined || moved ? [] : [{ key: "stamps", value: "stamps_value" }]),
+        ...messageFields(content),
         ...offer.backFields,
         ...(content.feedbackUrl === undefined || moved ? [] : [{ key: "feedback", label: "feedback_label", value: "feedback_value" }]),
         ...(content.reviewUrl === null || moved ? [] : [{ key: "review", label: "review_label", value: "review_value" }]),
