@@ -8,9 +8,10 @@ import {
 } from "@cafe-loyalty/shared";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { apiRequest } from "./api.js";
-import { ConfirmButton, FormError, Notice, useSubmit } from "./forms.js";
+import { ConfirmButton, Form, FormError, Notice, useSubmit } from "./forms.js";
 import { dateFormat, useApiText, useLang, useT } from "./i18n.js";
 import { PageStatus, useApiData } from "./session.js";
+import { useUnsavedChanges } from "./unsaved-changes.js";
 
 const AR = {
   "Push notifications": "الإشعارات",
@@ -75,6 +76,8 @@ export function NotificationsPage() {
   const [page, setPage] = useState(1);
   const [state, setData, retry] = useApiData(`/api/notifications?page=${String(page)}`, notificationsPageSchema);
   const { pending, error, done, submit } = useSubmit();
+  // Kept here, not in the form: the form comes and goes with the send restriction, and the draft stays with the page.
+  const unsaved = useUnsavedChanges();
   const [text, setText] = useState("");
   /** The schema's message for the box, in English as the schema gives it. */
   const [problem, setProblem] = useState<string | null>(null);
@@ -93,10 +96,13 @@ export function NotificationsPage() {
       return;
     }
     setProblem(null);
-    void submit(() => change("/api/notifications", parsed.data)).then((result) => {
-      if (result.ok) {
-        setText("");
-      }
+    // A successful send clears the leave warning, a failed one keeps it with the text.
+    unsaved.submit(() => {
+      void submit(() => change("/api/notifications", parsed.data)).then((result) => {
+        if (result.ok) {
+          setText("");
+        }
+      });
     });
   };
 
@@ -127,7 +133,7 @@ export function NotificationsPage() {
     content = (
       <>
         {canSend ? (
-          <form aria-labelledby={`${id}-title`} className="card">
+          <Form aria-labelledby={`${id}-title`} className="card" unsaved={unsaved}>
             <h3 id={`${id}-title`}>
               {t("New message")}
             </h3>
@@ -163,7 +169,7 @@ export function NotificationsPage() {
               )}
             </div>
             <ConfirmButton className="primary" label={t("Send")} confirmLabel={plural(lang, SEND_TO, data.audience)} pending={pending} onConfirm={send} />
-          </form>
+          </Form>
         ) : data.blocked === "suspended" ? (
           <p>{t("Your café's plan is suspended. You cannot send messages.")}</p>
         ) : data.nextSendAt === null ? (

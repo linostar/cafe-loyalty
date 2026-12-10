@@ -31,6 +31,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Whether leaving the page now would ask first. */
+function leavingAsks(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 describe("NotificationsPage", () => {
   it("counts the characters, asks before sending with the number of cards, and sends the trimmed text", async () => {
     const fetch = stubApi((_path, method) => (method === "POST" ? { ...TAKEN, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sentAt: null, recipients: null, notified: null }, SENT] } : PAGE));
@@ -99,6 +106,32 @@ describe("NotificationsPage", () => {
     fireEvent.change(box, { target: { value: "Hello" } });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(box).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("asks before leaving with a message typed and not sent, and stops asking once it is sent", async () => {
+    stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    expect(leavingAsks()).toBe(false);
+    fireEvent.input(box, { target: { value: "Hello" } });
+    expect(leavingAsks()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(leavingAsks()).toBe(false);
+  });
+
+  it("keeps asking before leaving when the send fails, as the message is still typed", async () => {
+    const refused = { code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day.", retryable: false };
+    vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => Promise.resolve(init?.method === "POST" ? respond(refused, 409) : respond(PAGE))));
+    render(<NotificationsPage />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.input(box, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You already sent a message for that day.");
+    expect(box).toHaveValue("Hello");
+    expect(leavingAsks()).toBe(true);
   });
 
   it("lists a past message with its state and counts, and sends it again after a confirmation", async () => {
