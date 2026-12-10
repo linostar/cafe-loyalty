@@ -804,10 +804,11 @@ describe("job queue", () => {
 
   /**
    * A Google pass whose card was opted in an hour ago and was sent the café's message now. The pass was saved an hour
-   * ago, or after the message when `savedAfter`; `appleOnDevice` gives the card an Apple pass on a phone.
+   * ago, or after the message when `savedAfter`; `appleOnDevice` gives the card an Apple pass on a phone; a `cardEpoch`
+   * other than 1 makes the pass one of an earlier epoch.
    */
-  async function messagedGooglePass({ notify = true, savedAfter = false, appleOnDevice = false } = {}) {
-    const pass = await googlePass();
+  async function messagedGooglePass({ notify = true, savedAfter = false, appleOnDevice = false, cardEpoch = 1 } = {}) {
+    const pass = await googlePass({ cardEpoch });
     await admin.query("UPDATE app.cards SET offers_opt_in_at = now() - interval '1 hour' WHERE id = $1", [pass.cardId]);
     await admin.query(`UPDATE app.google_passes SET created_at = now() + interval '${savedAfter ? "1 second" : "-1 hour"}' WHERE id = $1`, [pass.passId]);
     if (appleOnDevice) {
@@ -871,6 +872,35 @@ describe("job queue", () => {
     wallet.answer = "updated";
     await write();
     expect(wallet.saved.at(-1)?.message).toBeUndefined();
+  });
+
+  const messageNotifiedAt = async (passId: string) =>
+    (await admin.query<{ message_notified_at: Date | null }>("SELECT message_notified_at FROM app.google_passes WHERE id = $1", [passId])).rows[0]?.message_notified_at;
+
+  it("lets an offer that notifies win over the message in the same Google write, so the card is told once that day (AC 14)", async () => {
+    const { cafeId, cardId, passId, messageId } = await messagedGooglePass();
+    // A campaign announced to the card today, after its pass was saved: its write would notify too.
+    const running = await campaign(cafeId, "Afternoon", 0, 1440);
+    await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id, announced_at) VALUES ($1, $2, $3, now())", [cafeId, running, cardId]);
+    const wallet = new FakeGoogleWallet();
+    await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    expect(wallet.saved).toHaveLength(1);
+    expect(wallet.saved[0]?.message).toMatchObject({ id: `offer-${running}`, messageType: "TEXT_AND_NOTIFY" });
+    // Both show; only the offer notifies, and the message is not recorded as told, as it was not.
+    expect(wallet.saved[0]?.object.textModulesData.map((module) => module.id)).toEqual(expect.arrayContaining(["offer", "message"]));
+    expect(await messageNotifiedAt(passId)).toBeNull();
+    expect(JSON.stringify(wallet.saved[0]?.message)).not.toContain(messageId);
+  });
+
+  it("writes an earlier epoch's Google pass INACTIVE with no message, and never notifies it of one", async () => {
+    const { cafeId, passId } = await messagedGooglePass({ cardEpoch: 2 });
+    const wallet = new FakeGoogleWallet();
+    await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    expect(wallet.saved).toHaveLength(1);
+    expect(wallet.saved[0]?.object.state).toBe("INACTIVE");
+    expect(wallet.saved[0]?.object.textModulesData.map((module) => module.id)).not.toContain("message");
+    expect(wallet.saved[0]?.message).toBeUndefined();
+    expect(await messageNotifiedAt(passId)).toBeNull();
   });
 
   it("counts the day in the café's time zone, not UTC's, for the daily cap and for notifying (AC 14)", async () => {
@@ -1372,7 +1402,8 @@ describe("café messages", () => {
 
   it("waits outside 10:00 to 20:00 café time and for a send day that has not come", async () => {
     const night = await cafeAtHour(21, null);
-    const early = await cafeAtHour(9, null);
+    // 08:00, not 09:00: an hour from 10:00, so the UTC hour turning during the run cannot bring it into the hours.
+    const early = await cafeAtHour(8, null);
     const day = await cafeAtHour(12, null);
     const messages = [await cafeMessage(night, "Tonight"), await cafeMessage(early, "Early"), await cafeMessage(day, "Tomorrow", 1)];
     try {
