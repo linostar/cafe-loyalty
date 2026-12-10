@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { apiText } from "./api-messages.js";
 
-/** The longest message the owner can send; the database checks the same limit on its characters, and JavaScript counts an emoji as 2, never fewer. */
+/** The longest message the owner can send; zod counts code points, as the database's char_length check does, so an emoji is one character in both. */
 export const NOTIFICATION_MAX_LENGTH = 150;
 
 /** The Push notifications page lists this many messages a page, newest first. */

@@ -9,11 +9,12 @@ describe("notificationCreateSchema", () => {
     expect(notificationCreateSchema.safeParse({ text: "a".repeat(151) }).success).toBe(false);
   });
 
-  it("counts Arabic letters as one and an emoji as its JavaScript length, never less than the database counts", () => {
+  it("counts an Arabic letter and an emoji as one character each, as the database's check does", () => {
     expect(notificationCreateSchema.safeParse({ text: "ق".repeat(150) }).success).toBe(true);
     expect(notificationCreateSchema.safeParse({ text: "☕".repeat(150) }).success).toBe(true);
-    expect(notificationCreateSchema.safeParse({ text: "😀".repeat(75) }).success).toBe(true);
-    expect(notificationCreateSchema.safeParse({ text: "😀".repeat(76) }).success).toBe(false);
+    // zod counts code points, as PostgreSQL's char_length does: an emoji is one, though its JavaScript length is 2.
+    expect(notificationCreateSchema.safeParse({ text: "😀".repeat(150) }).success).toBe(true);
+    expect(notificationCreateSchema.safeParse({ text: "😀".repeat(151) }).success).toBe(false);
   });
 });
 
