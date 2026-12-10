@@ -32,7 +32,10 @@ async function walk(page: Page, key: "Tab" | "Shift+Tab", from: "start" | "end")
         return { done: true, covered: null, ring: null };
       }
       const box = active.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      // The centre of the part in view: an element taller than the window (a long table's scroll region) has its own
+      // centre outside it, where nothing is hit. One with no part in view still hits nothing, and fails.
+      const middle = (start: number, end: number, limit: number) => (Math.max(start, 0) + Math.min(end, limit)) / 2;
+      const hit = document.elementFromPoint(middle(box.left, box.right, window.innerWidth), middle(box.top, box.bottom, window.innerHeight));
       const covered = hit !== null && active.contains(hit) ? null : `${active.outerHTML.slice(0, 80)} under ${hit?.outerHTML.slice(0, 80) ?? "nothing"}`;
 
       /** [r, g, b, alpha] of a computed colour such as rgb(1, 2, 3) or rgba(1, 2, 3, 0.5). */
