@@ -105,7 +105,8 @@ export function NotificationsPage() {
     unsaved.submit(() => {
       void submit(() => change("/api/notifications", parsed.data)).then((result) => {
         if (result.ok) {
-          setText("");
+          // Only the text that was sent is cleared: what the owner typed while the request was on its way stays.
+          setText((current) => (current === text ? "" : current));
         }
       });
     });
