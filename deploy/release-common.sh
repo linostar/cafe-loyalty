@@ -72,7 +72,7 @@ read_postgres_volume() {
   lines=$(compose "$1" run --rm --no-deps -T --entrypoint sh postgres -c '
     echo "$PG_MAJOR"
     if [ -e "/var/lib/postgresql/$PG_MAJOR/.upgraded" ]; then echo yes; else echo no; fi
-    for found in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then cat "$found"; fi; done' </dev/null) ||
+    for found in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then cat "$found" || exit 1; fi; done' </dev/null) ||
     fail "cannot read the $env database volume."
   pg_major=$(sed -n 1p <<<"$lines")
   pg_upgraded=$(sed -n 2p <<<"$lines")
