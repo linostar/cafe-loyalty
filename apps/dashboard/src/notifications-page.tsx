@@ -79,7 +79,9 @@ export function NotificationsPage() {
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [state, setData, retry] = useApiData(`/api/notifications?page=${String(page)}`, notificationsPageSchema, reloadKey);
-  const { pending, error, done, submit } = useSubmit();
+  const { pending, error, done, submit, clearDone } = useSubmit();
+  /** The message the last accepted send made (the answer's first item), whose sending the notice reports. */
+  const [sentId, setSentId] = useState<string | null>(null);
   // Kept here, not in the form: the form comes and goes with the send restriction, and the draft stays with the page.
   const unsaved = useUnsavedChanges();
   const [text, setText] = useState("");
@@ -89,7 +91,9 @@ export function NotificationsPage() {
 
   // The answer to a send is the first page, where the new message is: the pager goes back to it.
   const change = async (path: string, body?: unknown) => {
-    setData(await apiRequest("POST", path, notificationsPageSchema, body));
+    const answer = await apiRequest("POST", path, notificationsPageSchema, body);
+    setData(answer);
+    setSentId(answer.items[0]?.id ?? null);
     setPage(1);
   };
   const send = () => {
@@ -118,6 +122,15 @@ export function NotificationsPage() {
     setLastLoaded(state.data);
   }
   const data = state.status === "loaded" ? state.data : state.status === "failed" && lastLoaded?.page === page ? lastLoaded : null;
+
+  // "Being sent" holds until a reload shows that message sent; the notice is then emptied. Its status region stays, and
+  // an emptied region announces nothing.
+  const sentShown = sentId !== null && data?.items.some((item) => item.id === sentId && item.state === "sent") === true;
+  useEffect(() => {
+    if (done && sentShown) {
+      clearDone();
+    }
+  }, [done, sentShown, clearDone]);
 
   // What the list shows can change with no action of the owner: a message gets sent, and the café's midnight opens the
   // next send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about

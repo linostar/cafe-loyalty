@@ -215,9 +215,12 @@ describe("NotificationsPage", () => {
     expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
     // With nothing in it to focus, the table's scroll area takes focus itself, so a keyboard can scroll it.
     expect(screen.getByRole("region", { name: "Sent messages, page 1 of 1" })).toHaveAttribute("tabindex", "0");
+    // The day taken is the one the midnight ends (a millisecond before it, as the page computes it), not the midnight's own date.
+    const day = dateFormat("en", { dateStyle: "medium", timeZone: "Asia/Beirut" });
+    const dayTaken = day.format(new Date(Date.parse(TAKEN.nextSendAt) - 1));
+    expect(dayTaken).not.toBe(day.format(new Date(TAKEN.nextSendAt)));
     expect(screen.getByText(/^You already sent a message for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
-      // The day taken is the one the midnight ends, not the midnight's own date.
-      `You already sent a message for Dec 10, 2026. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
+      `You already sent a message for ${dayTaken}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
     );
   });
 
@@ -236,6 +239,37 @@ describe("NotificationsPage", () => {
     expect(await screen.findByText("Your café's plan is suspended. You cannot send messages.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+
+  it("says the message is being sent until a reload shows it sent, then empties the notice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const NEW = { ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sentAt: null, recipients: null, notified: null };
+    let posted = false;
+    const fetch = stubApi((_path, method) => {
+      if (method === "POST") {
+        posted = true;
+        return { ...TAKEN, items: [NEW, SENT] };
+      }
+      // Before the send: the page as it opens. After it: the reload finds the new message sent.
+      return posted ? { ...TAKEN, items: [{ ...NEW, state: "sent", sentAt: "2026-12-10T10:00:00.000Z", recipients: 12, notified: 9 }, SENT] } : PAGE;
+    });
+    render(<NotificationsPage />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    // Right after the send is accepted, while the message waits.
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    // The minute's reload (a message is unfinished) shows it sent: the notice goes, its status region stays, empty.
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+    expect(await within(screen.getByRole("row", { name: /Hello/ })).findByText("Sent")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText("The message is being sent to your customers.")).toBeNull();
+    });
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("loads the list again every minute while a message is unfinished, keeps the draft and the focus, and stops once all are sent", async () => {
