@@ -35,6 +35,7 @@ export {
   APPLE_PASS_UPDATE_QUEUE,
   GOOGLE_PASS_UPDATE_QUEUE,
   JOB_STATEMENT_TIMEOUT_MS,
+  MESSAGES_QUEUE,
   createJobQueue,
   isJobQueueVersionMismatch,
   passUpdateJobSchema,

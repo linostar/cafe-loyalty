@@ -90,6 +90,8 @@ describe("Google pass save links", () => {
     expect(page.body).toContain(`href="/c/${card.webSecret}/google-pass?lang=en"`);
     // Google's own badge (its brand guidelines allow no other), named in the page's language.
     expect(page.body).toContain(`<img src="${GOOGLE_WALLET_BADGES.en}" alt="Add to Google Wallet" width="199" height="55">`);
+    // At the top of the page, before the QR.
+    expect(page.body.indexOf(`href="/c/${card.webSecret}/google-pass?lang=en"`)).toBeLessThan(page.body.indexOf('<img class="qr"'));
     const arabic = await app.app.inject({ method: "GET", url: `/c/${card.webSecret}?lang=ar`, headers: ANDROID });
     expect(arabic.body).toContain(`<img src="${GOOGLE_WALLET_BADGES.ar}" alt="إضافة إلى محفظة Google"`);
     expect(GOOGLE_WALLET_BADGES.ar).not.toBe(GOOGLE_WALLET_BADGES.en);

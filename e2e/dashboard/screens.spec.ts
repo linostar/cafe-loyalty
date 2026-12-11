@@ -164,8 +164,11 @@ const CHECKLIST = {
   ...SIGNED_IN,
   "GET /api/cafe": reply(200, { ...CAFE, cafe: { ...CAFE.cafe, setupFinishedAt: "2026-10-01T08:00:00.000Z", signupQrPrintedAt: null }, program: null, orderTypes: [] }),
 };
-/** Push notifications after today's message is sent: no box and no Send again, so the history table has nothing to focus. */
-const NOTIFICATIONS_SENT = { ...SIGNED_IN, "GET /api/notifications": reply(200, { ...NOTIFICATIONS, blocked: "sent_for_day", nextSendAt: "2026-10-09T17:00:00.000Z" }) };
+/**
+ * Push notifications after today's message is sent: no box and no Send again, so the history table has nothing to focus.
+ * The next send day opens at 00:00 on October 10 in Beirut (UTC+3).
+ */
+const NOTIFICATIONS_SENT = { ...SIGNED_IN, "GET /api/notifications": reply(200, { ...NOTIFICATIONS, blocked: "sent_for_day", nextSendAt: "2026-10-09T21:00:00.000Z" }) };
 /** The history table's scroll area, which takes focus itself in that state, named by its caption. */
 const sentMessages = (page: Page) => page.getByRole("region", { name: /^Sent messages, page|^الرسائل المرسلة، الصفحة/ });
 /** The wizard's way on, whatever its label (Next, or Skip this step) and language. */

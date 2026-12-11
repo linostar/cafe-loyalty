@@ -118,6 +118,10 @@ describe("Apple pass downloads", () => {
     const page = await app.app.inject({ method: "GET", url: `/c/${card.webSecret}?lang=en`, headers: IPHONE });
     expect(page.body).toContain(`href="/c/${card.webSecret}/apple-pass?lang=en"`);
     expect(page.body).toContain("Add to Apple Wallet");
+    // At the top of the page, before the card and its QR: a customer who has just signed up sees it without scrolling.
+    const walletAt = page.body.indexOf(`href="/c/${card.webSecret}/apple-pass?lang=en"`);
+    expect(walletAt).toBeLessThan(page.body.indexOf('<article class="loyalty-card"'));
+    expect(walletAt).toBeLessThan(page.body.indexOf('<img class="qr"'));
     // An Android phone cannot open a .pkpass, so it is not offered one.
     expect((await app.app.inject({ method: "GET", url: `/c/${card.webSecret}?lang=en`, headers: ANDROID })).body).not.toContain("apple-pass");
 

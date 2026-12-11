@@ -21,14 +21,13 @@ const AR = {
     "تصل الرسالة إلى الزبائن الذين وافقوا على العروض ولديهم بطاقتك في Apple Wallet أو Google Wallet.",
   "A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.":
     "الزبون الذي وصله إشعار اليوم يرى الرسالة على البطاقة، لكن لا يصله إشعار على شاشة القفل.",
-  "A message sent outside 10:00 to 20:00 café time goes out at 10:00.": "الرسالة المرسلة خارج الوقت من 10:00 إلى 20:00 بتوقيت المقهى تخرج عند 10:00.",
   "You can send one message a day.": "يمكنك إرسال رسالة واحدة في اليوم.",
   "New message": "رسالة جديدة",
   Message: "الرسالة",
   "Plain text, 1 to 150 characters. Customers see it as you write it.": "نص عادي، من 1 إلى 150 حرفاً. يراه الزبائن كما تكتبه.",
   "{count} of 150 characters": "{count} من 150 حرفاً",
   Send: "إرسال",
-  "The message is saved. It goes out to your customers between 10:00 and 20:00 café time.": "تم حفظ الرسالة. تخرج إلى زبائنك بين 10:00 و20:00 بتوقيت المقهى.",
+  "The message is being sent to your customers.": "يجري إرسال الرسالة إلى زبائنك.",
   "You already sent a message for {day}. You can send the next one from {time}.": "سبق أن أرسلت رسالة ليوم {day}. يمكنك إرسال الرسالة التالية ابتداءً من {time}.",
   "Your café's plan is suspended. You cannot send messages.": "خطة مقهاك موقوفة. لا يمكنك إرسال الرسائل.",
   "Your last message is still going out. You can send the next one once it is sent.": "رسالتك الأخيرة لا تزال قيد الإرسال. يمكنك إرسال الرسالة التالية بعد أن تُرسل.",
@@ -80,7 +79,9 @@ export function NotificationsPage() {
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [state, setData, retry] = useApiData(`/api/notifications?page=${String(page)}`, notificationsPageSchema, reloadKey);
-  const { pending, error, done, submit } = useSubmit();
+  const { pending, error, done, submit, clearDone } = useSubmit();
+  /** The message the last accepted send made (the answer's first item), whose sending the notice reports. */
+  const [sentId, setSentId] = useState<string | null>(null);
   // Kept here, not in the form: the form comes and goes with the send restriction, and the draft stays with the page.
   const unsaved = useUnsavedChanges();
   const [text, setText] = useState("");
@@ -90,7 +91,9 @@ export function NotificationsPage() {
 
   // The answer to a send is the first page, where the new message is: the pager goes back to it.
   const change = async (path: string, body?: unknown) => {
-    setData(await apiRequest("POST", path, notificationsPageSchema, body));
+    const answer = await apiRequest("POST", path, notificationsPageSchema, body);
+    setData(answer);
+    setSentId(answer.items[0]?.id ?? null);
     setPage(1);
   };
   const send = () => {
@@ -120,8 +123,17 @@ export function NotificationsPage() {
   }
   const data = state.status === "loaded" ? state.data : state.status === "failed" && lastLoaded?.page === page ? lastLoaded : null;
 
-  // What the list shows can change with no action of the owner: a message gets sent, and 20:00 café time opens the next
-  // send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about
+  // "Being sent" holds until a reload shows that message sent; the notice is then emptied. Its status region stays, and
+  // an emptied region announces nothing.
+  const sentShown = sentId !== null && data?.items.some((item) => item.id === sentId && item.state === "sent") === true;
+  useEffect(() => {
+    if (done && sentShown) {
+      clearDone();
+    }
+  }, [done, sentShown, clearDone]);
+
+  // What the list shows can change with no action of the owner: a message gets sent, and the café's midnight opens the
+  // next send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about
   // every minute while a message is unfinished or an earlier day's message blocks (no time is known then). A reload
   // sets no loading state and replaces only the list, so the draft, the focus and the status regions stay as they are.
   const nextSendAt = data?.nextSendAt ?? null;
@@ -231,10 +243,10 @@ export function NotificationsPage() {
           // An unfinished message of an earlier day blocks: the next send waits for it, not for a time.
           <p>{t("Your last message is still going out. You can send the next one once it is sent.")}</p>
         ) : (
-          // 20:00 café time on the day taken: the café's date of that moment is the day.
+          // The café's midnight that ends the day taken: the café's date a millisecond before it is the day.
           <p>
             {t("You already sent a message for {day}. You can send the next one from {time}.", {
-              day: dateFormat(lang, { dateStyle: "medium", timeZone: data.timeZone }).format(new Date(data.nextSendAt)),
+              day: dateFormat(lang, { dateStyle: "medium", timeZone: data.timeZone }).format(new Date(Date.parse(data.nextSendAt) - 1)),
               time: time.format(new Date(data.nextSendAt)),
             })}
           </p>
@@ -326,10 +338,9 @@ export function NotificationsPage() {
       <ul>
         <li>{t("The message goes to customers who accepted offers and have your card in Apple Wallet or Google Wallet.")}</li>
         <li>{t("A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.")}</li>
-        <li>{t("A message sent outside 10:00 to 20:00 café time goes out at 10:00.")}</li>
         <li>{t("You can send one message a day.")}</li>
       </ul>
-      <Notice>{done ? t("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.") : null}</Notice>
+      <Notice>{done ? t("The message is being sent to your customers.") : null}</Notice>
       <FormError message={error} />
       {content}
     </section>

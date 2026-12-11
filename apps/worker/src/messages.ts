@@ -2,32 +2,37 @@ import { queueChangedPasses, withCafe, type Database, type PgBoss } from "@cafe-
 import { sql, type Kysely } from "kysely";
 import type { Logger } from "pino";
 
-/** Fans each café's owner message out to the cards opted in to offers. */
-export const MESSAGES_QUEUE = "send-cafe-messages";
-/** Every 5 minutes, off the campaign announcer's minutes. */
+/**
+ * Every 5 minutes, off the campaign announcer's minutes: the net for a message whose job from the server was lost (a
+ * server without a job queue, a job failed past its retries). The server's job sends a message at once.
+ */
 export const MESSAGES_CRON = "2-57/5 * * * *";
-/** Messages go out between these hours of the café's day, [from, to), never at night. */
-export const MESSAGES_FROM_HOUR = 10;
-export const MESSAGES_TO_HOUR = 20;
-/** Cards reached per transaction. ponytail: a fixed batch; the same run takes the next one, and the next run, 5 minutes on, what the delivery hours cut off. */
+/** Cards reached per transaction. ponytail: a fixed batch; the same run takes the next one until the message is finished. */
 export const MESSAGES_BATCH = 500;
 
 /**
- * Sends each café's waiting owner messages (design 2026-12-10): for each café with a message due (from a function that
- * runs as the owner role and returns ids only, migration 0046), one withCafe transaction for each batch of
+ * Sends each café's waiting owner messages (design 2026-12-10), or only café `onlyCafeId`'s when it is given (the job
+ * the server queues for a café's send; the 5-minute run gives none and sends every café): for each café with a message
+ * due (from a function that runs as the owner role and returns ids only, migration 0046), one withCafe transaction for each batch of
  * MESSAGES_BATCH cards, holding the café's row like the campaign announcer and the win-back job, so the three share
- * AC 14's daily cap without racing. A batch locks the café, stops when its local time is outside the delivery hours
- * (the run at 10:00 continues what 20:00 cut off), takes the café's oldest unfinished message whose send day has come
- * and gives it to the next cards opted in to offers that have no row for it. A card's row notifies only when the card
- * was not told of a campaign, given a welcome-back offer or notified by another message today in the café's time
+ * AC 14's daily cap without racing. A batch locks the café, takes the café's oldest unfinished message whose send day
+ * has come, at any hour of the café's day, and gives it to the next cards opted in to offers that have no row for it.
+ * A card's row notifies only when the card was not told of a campaign, given a welcome-back offer or notified by another message today in the café's time
  * zone; the campaign announcer and the win-back job in turn skip a card a message notified today. The cards' passes
  * are queued in the same transaction (a trigger marks them). The batch that reaches the last card finishes the
  * message with the counts of the cards that have a pass on a device (Google, or Apple with a registration) and of
  * those notified.
  */
-export async function sendCafeMessages(boss: PgBoss, db: Kysely<Database>, logger: Logger): Promise<{ cafes: number; messages: number; cards: number }> {
-  const { rows } = await boss.getDb().executeSql("SELECT cafe_id, in_hours FROM app.cafes_with_due_messages($1, $2)", [MESSAGES_FROM_HOUR, MESSAGES_TO_HOUR]);
-  const due = (rows as { cafe_id: string; in_hours: boolean }[]).filter((row) => row.in_hours);
+export async function sendCafeMessages(
+  boss: PgBoss,
+  db: Kysely<Database>,
+  logger: Logger,
+  onlyCafeId?: string,
+): Promise<{ cafes: number; messages: number; cards: number }> {
+  // Messages go out at any hour. The function (migration 0046, deployed, so unchanged) still takes delivery hours: 0 to
+  // 24 makes its in_hours true at every hour (0 <= hour < 24), and in_hours is not read.
+  const { rows } = await boss.getDb().executeSql("SELECT cafe_id FROM app.cafes_with_due_messages(0, 24)");
+  const due = (rows as { cafe_id: string }[]).filter((row) => onlyCafeId === undefined || row.cafe_id === onlyCafeId);
   const totals = { cafes: due.length, messages: 0, cards: 0 };
   const failures: unknown[] = [];
   for (const { cafe_id: cafeId } of due) {
@@ -38,16 +43,10 @@ export async function sendCafeMessages(boss: PgBoss, db: Kysely<Database>, logge
           // NO KEY UPDATE, like the campaign announcer: serializes the jobs without blocking inserts that reference the café.
           const cafe = await trx
             .selectFrom("cafes")
-            .select([
-              sql<boolean>`extract(hour FROM now() AT TIME ZONE time_zone) >= ${MESSAGES_FROM_HOUR}::int AND extract(hour FROM now() AT TIME ZONE time_zone) < ${MESSAGES_TO_HOUR}::int`.as("in_hours"),
-              sql<string>`to_char((now() AT TIME ZONE time_zone)::date, 'YYYY-MM-DD')`.as("today"),
-            ])
+            .select(sql<string>`to_char((now() AT TIME ZONE time_zone)::date, 'YYYY-MM-DD')`.as("today"))
             .where("id", "=", cafeId)
             .forNoKeyUpdate()
             .executeTakeFirstOrThrow();
-          if (!cafe.in_hours) {
-            return undefined;
-          }
           const message = await trx
             .selectFrom("cafe_messages")
             .select("id")

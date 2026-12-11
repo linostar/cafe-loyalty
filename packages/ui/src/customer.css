@@ -1,6 +1,6 @@
 /*
  * The customer pages (signup, the web card, recovery and deletion), server-rendered without scripts and read on a
- * phone: one column, the café's loyalty card at the top. The server inlines this after tokens.css and base.css.
+ * phone: one column, the café's loyalty card at the top (on the web card, under the wallet button when one is offered). The server inlines this after tokens.css and base.css.
  */
 /* Light only, so a browser's forced dark mode never inverts the card's QR, which the counter reads dark on light. */
 :root {
@@ -292,6 +292,8 @@ html[lang="en"] .kicker {
   align-items: center;
   min-block-size: 3rem;
   padding: var(--space-2) var(--space-5);
+  /* Seen only in forced colours, which drop the black: the button keeps its edge at the top of the page. */
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--color-text);
   color: var(--color-surface);

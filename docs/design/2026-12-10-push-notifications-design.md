@@ -1,5 +1,7 @@
 # Push notifications page: design
 
+> 2026-12-11: the 10:00 to 20:00 window below was removed by the product owner's decision: messages go out at once, at any hour, on the café's date of the send (README, Push notifications).
+
 Date: 2026-12-10. Status: waiting for approval.
 
 ## Intent
