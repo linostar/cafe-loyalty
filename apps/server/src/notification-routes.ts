@@ -1,4 +1,4 @@
-import { withCafe, type Database } from "@cafe-loyalty/db";
+import { MESSAGES_QUEUE, sendInTransaction, withCafe, type Database, type PgBoss } from "@cafe-loyalty/db";
 import { ApiError, NOTIFICATIONS_PAGE_SIZE, apiText, notificationCreateSchema, notificationsQuerySchema, type Notification, type NotificationsPage } from "@cafe-loyalty/shared";
 import type { FastifyInstance } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
@@ -9,16 +9,14 @@ import { parseInput } from "./http-errors.js";
 
 export interface NotificationRoutesOptions {
   db: Kysely<Database>;
+  /** The job queue, to send a message at once; undefined when it could not start: the worker's 5-minute run sends it then. */
+  jobs: PgBoss | undefined;
 }
 
 const idParams = z.object({ id: z.uuid(apiText("Use a message from the list.")) });
 
-/**
- * The café's local day a message sent now goes out on (a date): today before 20:00 café time, tomorrow from 20:00, so
- * one more message can follow one sent earlier in the day. The worker sends between 10:00 and 20:00, as migration 0046 has it.
- * Used in a query on `cafes`.
- */
-const SEND_DAY = sql`CASE WHEN extract(hour FROM now() AT TIME ZONE time_zone) < 20 THEN (now() AT TIME ZONE time_zone)::date ELSE (now() AT TIME ZONE time_zone)::date + 1 END`;
+/** The send day of a message sent now: the café's local date at this moment, at any hour. Used in a query on `cafes`. */
+const SEND_DAY = sql`(now() AT TIME ZONE time_zone)::date`;
 
 /**
  * Whether the café's messages leave no room for a new one on `sendDay` (YYYY-MM-DD): `taken` when one is for that day
@@ -43,8 +41,8 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
       "plan",
       "time_zone",
       sql<string>`to_char(${SEND_DAY}, 'YYYY-MM-DD')`.as("send_day"),
-      // When the send day taken now is over: its 20:00 in the café, when the next send day opens.
-      sql<Date>`((${SEND_DAY}) + time '20:00') AT TIME ZONE time_zone`.as("next_send_at"),
+      // When the send day taken now is over: the café's next local midnight (00:00 of the next date), when the next send day opens.
+      sql<Date>`((${SEND_DAY}) + 1 + time '00:00') AT TIME ZONE time_zone`.as("next_send_at"),
     ])
     .where("id", "=", cafeId)
     .executeTakeFirstOrThrow();
@@ -93,12 +91,13 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
 
 /** The owner's push notifications (design 2026-12-10): a short message for the customers' passes, one a day, sent by the worker. */
 export function notificationRoutes(app: FastifyInstance, options: NotificationRoutesOptions, done: (error?: Error) => void): void {
-  const { db } = options;
+  const { db, jobs } = options;
 
   /**
-   * Saves a message for the café's send day, new (`text`) or as a repeat of the café's message `resentFrom`, and answers
-   * page 1. The café row is locked first, so two messages at once cannot both find the day free; the unique key stays
-   * as the database's own guard.
+   * Saves a message for the café's send day, new (`text`) or as a repeat of the café's message `resentFrom`, queues the
+   * worker's job that sends it at once (in the same transaction, so the job exists exactly when the message does), and
+   * answers page 1. The café row is locked first, so two messages at once cannot both find the day free; the unique key
+   * stays as the database's own guard.
    */
   async function save(owner: { cafeId: string; ownerId: string }, source: { text: string } | { resentFrom: string }): Promise<NotificationsPage> {
     return withCafe(db, owner.cafeId, async (trx) => {
@@ -146,6 +145,11 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
         entityId: id,
         changes: resentFrom === null ? { sendDay: cafe.send_day } : { sendDay: cafe.send_day, resentFrom },
       });
+      if (jobs !== undefined) {
+        // No singletonKey: the queue has the standard policy, which keeps no key unique, and a café gets at most one job a
+        // day anyway (one message a day, none while one is unfinished).
+        await sendInTransaction(jobs, trx, MESSAGES_QUEUE, { cafeId: owner.cafeId });
+      }
       return notificationsPage(trx, owner.cafeId, 1);
     });
   }
@@ -156,7 +160,7 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
     return withCafe(db, cafeId, (trx) => notificationsPage(trx, cafeId, page));
   });
 
-  /** Saves the owner's message for the next send day; the worker sends it between 10:00 and 20:00 café time. */
+  /** Saves the owner's message for today in the café and queues its send at once. */
   app.post("/notifications", { config: { access: "owner" } }, async (request, reply) => {
     const owner = ownerOf(request);
     const body = parseInput(notificationCreateSchema, request.body);

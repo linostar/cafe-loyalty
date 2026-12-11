@@ -5,13 +5,14 @@ import { SESSION, mockApi, reply } from "./api-mock.js";
 // Fake messages for the test only. The café has 14 cards that accepted offers and no message sent today.
 const EARLIER = { id: "8b2d2b63-8d66-4b1f-8b6f-1e5d2c3b4a51", text: "Open late", state: "sent", sendDay: "2026-12-09", sentAt: "2026-12-09T08:00:00.000Z", recipients: 12, notified: 9 };
 const PAGE = { items: [EARLIER], total: 1, page: 1, pageSize: 20, audience: 14, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null };
-/** What the server answers once the message is saved: it waits for its day, and the day is taken. */
+/** What the server answers once the message is saved: it is queued to go out at once, and the day is taken until the café's midnight. */
 const SAVED = {
   ...PAGE,
   items: [{ id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Closed on Friday", state: "waiting", sendDay: "2026-12-11", sentAt: null, recipients: null, notified: null }, EARLIER],
   total: 2,
   blocked: "sent_for_day",
-  nextSendAt: "2026-12-11T18:00:00.000Z",
+  // 00:00 on December 12 in Beirut (UTC+2).
+  nextSendAt: "2026-12-11T22:00:00.000Z",
 };
 const REFUSED = { code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day.", retryable: false };
 // The page shows the count as an isolated number in Arabic (U+2068 and U+2069), and 14 takes the form `other`.
@@ -36,7 +37,7 @@ test("sends a message after a confirmation and shows it in the history", async (
   await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.getByRole("button", { name: "Yes, send to 14 cards" }).click();
   // Found by its text: the page's notice is one of the status regions of the dashboard.
-  await expect(page.getByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeVisible();
+  await expect(page.getByText("The message is being sent to your customers.")).toBeVisible();
   expect(posted).toEqual({ text: "Closed on Friday" });
   await expect(page.getByRole("heading", { level: 2, name: "Push notifications" })).toBeFocused();
   await expect(page.getByRole("row", { name: /Closed on Friday/ })).toContainText("Waiting");

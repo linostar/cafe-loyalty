@@ -10,7 +10,8 @@ function respond(body: unknown, status = 200): Response {
 // Fake messages for the test only.
 const SENT = { id: "8b2d2b63-8d66-4b1f-8b6f-1e5d2c3b4a51", text: "Closed on Friday", state: "sent", sendDay: "2026-12-09", sentAt: "2026-12-09T08:00:00.000Z", recipients: 12, notified: 9 };
 const PAGE = { items: [SENT], total: 1, page: 1, pageSize: 20, audience: 14, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null };
-const TAKEN = { ...PAGE, blocked: "sent_for_day", nextSendAt: "2026-12-10T18:00:00.000Z" };
+// December 10 is taken: the next send day opens at the café's midnight, 00:00 on December 11 in Beirut (UTC+2).
+const TAKEN = { ...PAGE, blocked: "sent_for_day", nextSendAt: "2026-12-10T22:00:00.000Z" };
 
 /** Answers each request with `answer(path, method)`: a POST with status 201, as the API does. */
 function stubApi(answer: (path: string, method: string) => unknown) {
@@ -44,6 +45,12 @@ describe("NotificationsPage", () => {
     const fetch = stubApi((_path, method) => (method === "POST" ? { ...TAKEN, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sentAt: null, recipients: null, notified: null }, SENT] } : PAGE));
     render(<NotificationsPage />);
     const box = await screen.findByRole("textbox", { name: "Message" });
+    // Messages go out at once, at any hour: the explanation names no delivery hours.
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "The message goes to customers who accepted offers and have your card in Apple Wallet or Google Wallet.",
+      "A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.",
+      "You can send one message a day.",
+    ]);
     // Twice the limit: maxlength counts UTF-16 units, an emoji two; the schema keeps the limit of 150.
     expect(box).toHaveAttribute("maxlength", "300");
     fireEvent.change(box, { target: { value: "  Hello  " } });
@@ -55,7 +62,7 @@ describe("NotificationsPage", () => {
     // Nothing is sent before the second step.
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
-    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
     expect(sent(fetch, 1)).toEqual({ path: "/api/notifications", method: "POST", body: JSON.stringify({ text: "Hello" }) });
     // The answer is shown: no box, no Send again, the new message at the top of the list.
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
@@ -72,7 +79,7 @@ describe("NotificationsPage", () => {
     expect(screen.getByText("150 of 150 characters")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
-    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(sent(fetch, 1)).toEqual({ path: "/api/notifications", method: "POST", body: JSON.stringify({ text }) });
   });
@@ -118,7 +125,7 @@ describe("NotificationsPage", () => {
     expect(leavingAsks()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
-    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
     expect(leavingAsks()).toBe(false);
   });
 
@@ -145,7 +152,7 @@ describe("NotificationsPage", () => {
       answerPost(respond(TAKEN, 201));
       await Promise.resolve();
     });
-    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
   });
 
   it("drops a typed draft when a past message is sent again, as the day's one message is then used", async () => {
@@ -195,7 +202,7 @@ describe("NotificationsPage", () => {
     fireEvent.click(again);
     expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Yes, send again to 14 cards: Closed on Friday" }));
-    expect(await screen.findByText("The message is saved. It goes out to your customers between 10:00 and 20:00 café time.")).toBeInTheDocument();
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
     expect(sent(fetch, 1)).toEqual({ path: `/api/notifications/${SENT.id}/resend`, method: "POST", body: "{}" });
   });
 
@@ -209,7 +216,8 @@ describe("NotificationsPage", () => {
     // With nothing in it to focus, the table's scroll area takes focus itself, so a keyboard can scroll it.
     expect(screen.getByRole("region", { name: "Sent messages, page 1 of 1" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByText(/^You already sent a message for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
-      `You already sent a message for ${dateFormat("en", { dateStyle: "medium", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
+      // The day taken is the one the midnight ends, not the midnight's own date.
+      `You already sent a message for Dec 10, 2026. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
     );
   });
 
@@ -266,7 +274,7 @@ describe("NotificationsPage", () => {
 
   it("loads the list again at the time the next send day opens, and shows the box then", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.setSystemTime(new Date("2026-12-10T17:59:00.000Z"));
+    vi.setSystemTime(new Date("2026-12-10T21:59:00.000Z"));
     let loads = 0;
     const fetch = stubApi(() => {
       loads += 1;
@@ -275,7 +283,7 @@ describe("NotificationsPage", () => {
     render(<NotificationsPage />);
     await screen.findByText(/^You already sent a message for /);
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
-    // The next send day opens at 18:00 UTC, a minute from now: the reload comes a second after it.
+    // The next send day opens at 22:00 UTC (midnight in Beirut), a minute from now: the reload comes a second after it.
     await act(() => vi.advanceTimersByTimeAsync(59_000));
     expect(fetch).toHaveBeenCalledTimes(1);
     await act(() => vi.advanceTimersByTimeAsync(2_000));

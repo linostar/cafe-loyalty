@@ -32,10 +32,20 @@ const PASS_UPDATE_QUEUE: Omit<Queue, "name"> = {
   expireInSeconds: 120,
 };
 
+/**
+ * Fans each café's due owner messages out to the cards opted in to offers (apps/worker/src/messages.ts). The server
+ * sends a job when the owner sends a message (`{ cafeId }`, read only for the log: the job sends every café's due
+ * messages), and the worker's schedule sends one every 5 minutes, the net for a message whose job was lost.
+ */
+export const MESSAGES_QUEUE = "send-cafe-messages";
+
 /** The queues the server sends to, created by whichever of the server and the worker starts first. */
 const SHARED_QUEUES: Readonly<Record<string, Omit<Queue, "name">>> = {
   [APPLE_PASS_UPDATE_QUEUE]: PASS_UPDATE_QUEUE,
   [GOOGLE_PASS_UPDATE_QUEUE]: PASS_UPDATE_QUEUE,
+  // pg-boss's defaults (the standard policy), as the worker created it before the server sent to it: a queue's policy
+  // cannot change once created, and staging has it so.
+  [MESSAGES_QUEUE]: {},
 };
 
 export interface JobQueueOptions {

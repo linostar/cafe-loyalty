@@ -4,6 +4,7 @@ import {
   APPLE_PASS_UPDATE_QUEUE,
   GOOGLE_PASS_LAYOUT_VERSION,
   GOOGLE_PASS_UPDATE_QUEUE,
+  MESSAGES_QUEUE,
   createJobQueue,
   loadCardOffer,
   startJobQueue,
@@ -25,7 +26,7 @@ import { DeliveryError } from "./delivery.js";
 import { writeGooglePass, type GooglePassSettings } from "./google-passes.js";
 import type { GoogleWallet, SaveResult } from "./google-wallet.js";
 import { PURGE_QUEUE, RESEND_QUEUE, jobQueueTask } from "./jobs.js";
-import { MESSAGES_QUEUE, sendCafeMessages } from "./messages.js";
+import { sendCafeMessages } from "./messages.js";
 import { ANNOUNCE_QUEUE, announceCampaigns } from "./offers.js";
 import { FEEDBACK_QUEUE } from "./feedback.js";
 import { WIN_BACK_QUEUE, runWinBack } from "./win-back.js";
@@ -349,6 +350,41 @@ describe("job queue", () => {
     } finally {
       await task.stop();
       await admin.query("GRANT EXECUTE ON FUNCTION app.purge_expired_credentials() TO cl_app");
+    }
+  });
+
+  it("sends a café's message at once on the job the server queues, at any hour", async () => {
+    const { boss, task, lines } = jobQueue();
+    await task.start();
+    try {
+      // The schedule's own run (every 5 minutes) would send the message first when the test runs in such a minute: this
+      // test sends the job itself. A run the schedule queued just before is let finish first; a later test's start
+      // schedules it again.
+      await boss.unschedule(MESSAGES_QUEUE);
+      await vi.waitFor(
+        async () => {
+          const { rows } = await admin.query<{ open: number }>("SELECT count(*)::int AS open FROM pgboss.job WHERE name = $1 AND state IN ('created', 'retry', 'active')", [MESSAGES_QUEUE]);
+          expect(rows[0]?.open).toBe(0);
+        },
+        { timeout: 20_000, interval: 250 },
+      );
+      const cafeId = await cafeAtHour(3, null);
+      const card = await offerCard(cafeId);
+      const { rows } = await admin.query<{ id: string }>(
+        `INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day)
+         SELECT id, 'Open late tonight', gen_random_uuid(), (now() AT TIME ZONE time_zone)::date FROM app.cafes WHERE id = $1 RETURNING id`,
+        [cafeId],
+      );
+      const messageId = rows[0]?.id ?? "missing";
+      // What the server sends when the owner sends a message (notification-routes.ts).
+      const id = (await boss.send(MESSAGES_QUEUE, { cafeId })) ?? "";
+      expect(await finished(boss, MESSAGES_QUEUE, id, "completed")).toMatchObject({ output: { messages: 1, cards: 1 } });
+      expect((await admin.query("SELECT card_id FROM app.card_messages WHERE message_id = $1", [messageId])).rows).toEqual([{ card_id: card.cardId }]);
+      expect((await admin.query("SELECT finished_at IS NOT NULL AS done FROM app.cafe_messages WHERE id = $1", [messageId])).rows).toEqual([{ done: true }]);
+      // Logged under the job's café.
+      expect(lines).toContainEqual(expect.objectContaining({ msg: "café message sent", cafeId, job: MESSAGES_QUEUE, jobId: id }));
+    } finally {
+      await task.stop();
     }
   });
 
@@ -1412,24 +1448,28 @@ describe("café messages", () => {
     expect(jobs.rows.map((job) => job.name)).toEqual([APPLE_PASS_UPDATE_QUEUE, GOOGLE_PASS_UPDATE_QUEUE].sort());
   });
 
-  it("waits outside 10:00 to 20:00 café time and for a send day that has not come", async () => {
-    const night = await cafeAtHour(21, null);
-    // 08:00, not 09:00: an hour from 10:00, so the UTC hour turning during the run cannot bring it into the hours.
-    const early = await cafeAtHour(8, null);
+  it("sends a due message at any hour, 03:00 and 21:00 café time too, and waits only for a send day that has not come", async () => {
+    const night = await cafeAtHour(3, null);
+    const evening = await cafeAtHour(21, null);
     const day = await cafeAtHour(12, null);
-    const messages = [await cafeMessage(night, "Tonight"), await cafeMessage(early, "Early"), await cafeMessage(day, "Tomorrow", 1)];
+    const nightCard = await offerCard(night);
+    const eveningCard = await offerCard(evening);
+    await offerCard(day);
+    const atNight = await cafeMessage(night, "Tonight");
+    const atEvening = await cafeMessage(evening, "This evening");
+    const tomorrow = await cafeMessage(day, "Tomorrow", 1);
     try {
-      for (const cafeId of [night, early, day]) {
-        await offerCard(cafeId);
+      expect(await send()).toMatchObject({ messages: 2, cards: 2 });
+      expect(await rowsOf(atNight)).toEqual([{ card_id: nightCard.cardId, notify: true }]);
+      expect(await rowsOf(atEvening)).toEqual([{ card_id: eveningCard.cardId, notify: true }]);
+      for (const id of [atNight, atEvening]) {
+        expect((await messageRow(id))?.finished_at).not.toBeNull();
       }
-      await send();
-      for (const id of messages) {
-        expect(await rowsOf(id)).toEqual([]);
-        expect((await messageRow(id))?.finished_at).toBeNull();
-      }
+      expect(await rowsOf(tomorrow)).toEqual([]);
+      expect((await messageRow(tomorrow))?.finished_at).toBeNull();
     } finally {
-      // A café's hour can turn within the run of this file: leave nothing for a later run to send.
-      await admin.query("DELETE FROM app.cafe_messages WHERE id = ANY($1)", [messages]);
+      // Its day comes within hours: leave nothing for a later run of this file to send.
+      await admin.query("DELETE FROM app.cafe_messages WHERE id = $1", [tomorrow]);
     }
   });
 

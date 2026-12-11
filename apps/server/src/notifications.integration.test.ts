@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { MESSAGES_QUEUE } from "@cafe-loyalty/db";
 import type { NotificationsPage } from "@cafe-loyalty/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
@@ -13,9 +14,12 @@ const zoneAtHour = (hour: number): string => {
   return offset === 0 ? "UTC" : offset > 0 ? `Etc/GMT-${String(offset)}` : `Etc/GMT+${String(-offset)}`;
 };
 
-/** A café with an owner whose local time is `hour`:00 now (12 by default: before 20:00 whatever hour CI runs at). */
-async function notificationsApp(hour = 12) {
-  const h = await harness();
+/**
+ * A café with an owner whose local time is `hour`:00 now (12 by default: far from midnight, so the café's date does not
+ * turn during a test, whatever hour CI runs at). `jobs: null` builds the server without a job queue.
+ */
+async function notificationsApp(hour = 12, overrides: { jobs?: null } = {}) {
+  const h = await harness(overrides);
   const owner = await signUp(h.app);
   await setHour(owner.cafeId, hour);
   const get = (url = "/api/notifications") => h.app.inject({ method: "GET", url, headers: withCookie(owner.session) });
@@ -33,10 +37,19 @@ async function localDate(cafeId: string, plusDays = 0): Promise<string> {
   return rows[0]?.day ?? "missing";
 }
 
-/** 20:00 café time on the café's local date `plusDays` from today, as an ISO string. */
-async function eightPm(cafeId: string, plusDays = 0): Promise<string> {
-  const { rows } = await context.admin.query<{ at: Date }>("SELECT ((now() AT TIME ZONE time_zone)::date + $2::int + time '20:00') AT TIME ZONE time_zone AS at FROM app.cafes WHERE id = $1", [cafeId, plusDays]);
+/** The café's next local midnight (00:00 of its next date), as an ISO string. */
+async function nextMidnight(cafeId: string): Promise<string> {
+  const { rows } = await context.admin.query<{ at: Date }>(
+    "SELECT (date_trunc('day', now() AT TIME ZONE time_zone) + interval '1 day') AT TIME ZONE time_zone AS at FROM app.cafes WHERE id = $1",
+    [cafeId],
+  );
   return rows[0]?.at.toISOString() ?? "missing";
+}
+
+/** The jobs queued on the worker's messages queue for the café. */
+async function messageJobs(cafeId: string): Promise<number> {
+  const { rows } = await context.admin.query<{ count: string }>("SELECT count(*) AS count FROM pgboss.job WHERE name = $1 AND data->>'cafeId' = $2", [MESSAGES_QUEUE, cafeId]);
+  return Number(rows[0]?.count);
 }
 
 /** The café's messages, newest first. */
@@ -59,10 +72,12 @@ async function auditRows(cafeId: string) {
 const pageOf = (response: LightMyRequestResponse) => response.json<NotificationsPage>();
 
 describe("push notifications (owner messages)", () => {
-  it("stores a message for today before 20:00 café time, lists it as waiting and audits it without the text", async () => {
+  it("stores a message for today, queues one job to send it at once, lists it as waiting and audits it without the text", async () => {
     const { owner, post } = await notificationsApp();
     const response = await post("/api/notifications", { text: "  Closed on Friday  " });
     expect(response.statusCode).toBe(201);
+    // Committed with the message: the worker sends it at once.
+    expect(await messageJobs(owner.cafeId)).toBe(1);
     expect(response.json()).toMatchObject({
       items: [{ text: "Closed on Friday", state: "waiting", sentAt: null, recipients: null, notified: null }],
       total: 1,
@@ -79,21 +94,27 @@ describe("push notifications (owner messages)", () => {
     expect(JSON.stringify(audits[0]?.changes)).not.toContain("Closed on Friday");
   });
 
-  it("stores a message for tomorrow from 20:00 café time, so one more can follow a message sent earlier today", async () => {
-    const { owner, post } = await notificationsApp();
-    expect((await post("/api/notifications", { text: "Morning news" })).statusCode).toBe(201);
-    // A zone change alone cannot move the café to 21:00 on the same local date, so the first message is backdated to the day before.
-    await context.admin.query("UPDATE app.cafe_messages SET send_day = send_day - 1, finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [owner.cafeId]);
-    await setHour(owner.cafeId, 21);
-    const second = await post("/api/notifications", { text: "Evening news" });
-    expect(second.statusCode).toBe(201);
-    const tomorrow = await localDate(owner.cafeId, 1);
-    expect(pageOf(second)).toMatchObject({ total: 2, items: [{ text: "Evening news", sendDay: tomorrow }, { text: "Morning news" }] });
-    expect((await storedMessages(owner.cafeId))[0]).toMatchObject({ body: "Evening news", send_day: tomorrow });
-    const third = await post("/api/notifications", { text: "One too many" });
-    expect(third.statusCode).toBe(409);
-    expect(third.json()).toMatchObject({ code: "CONFLICT" });
-    expect(await storedMessages(owner.cafeId)).toHaveLength(2);
+  it("stores a message sent at 21:00 café time for today, and refuses a second one that day without queuing a job", async () => {
+    const { owner, post } = await notificationsApp(21);
+    const first = await post("/api/notifications", { text: "Evening news" });
+    expect(first.statusCode).toBe(201);
+    const today = await localDate(owner.cafeId);
+    expect(pageOf(first)).toMatchObject({ total: 1, items: [{ text: "Evening news", sendDay: today }], blocked: "sent_for_day", nextSendAt: await nextMidnight(owner.cafeId) });
+    expect(await storedMessages(owner.cafeId)).toMatchObject([{ body: "Evening news", send_day: today }]);
+    expect(await messageJobs(owner.cafeId)).toBe(1);
+    const second = await post("/api/notifications", { text: "One too many" });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({ code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day." });
+    expect(await storedMessages(owner.cafeId)).toHaveLength(1);
+    // The refused send rolled back: no job of its own.
+    expect(await messageJobs(owner.cafeId)).toBe(1);
+  });
+
+  it("stores the message without a job when the server has no job queue, for the worker's 5-minute run to send", async () => {
+    const { owner, post } = await notificationsApp(12, { jobs: null });
+    expect((await post("/api/notifications", { text: "Closed on Friday" })).statusCode).toBe(201);
+    expect(await storedMessages(owner.cafeId)).toHaveLength(1);
+    expect(await messageJobs(owner.cafeId)).toBe(0);
   });
 
   it("refuses a second message for the same send day with CONFLICT, also when two arrive together", async () => {
@@ -103,6 +124,7 @@ describe("push notifications (owner messages)", () => {
     expect((first.statusCode === 409 ? first : second).json()).toMatchObject({ code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day." });
     expect(await storedMessages(owner.cafeId)).toHaveLength(1);
     expect(await auditRows(owner.cafeId)).toHaveLength(1);
+    expect(await messageJobs(owner.cafeId)).toBe(1);
   });
 
   it("refuses a suspended café with CONFLICT and says so in the list", async () => {
@@ -112,6 +134,7 @@ describe("push notifications (owner messages)", () => {
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ code: "CONFLICT", message: "Your café's plan is suspended. You cannot send messages." });
     expect(await storedMessages(owner.cafeId)).toEqual([]);
+    expect(await messageJobs(owner.cafeId)).toBe(0);
     expect((await get()).json()).toMatchObject({ blocked: "suspended", nextSendAt: null });
   });
 
@@ -139,6 +162,8 @@ describe("push notifications (owner messages)", () => {
     const today = await localDate(owner.cafeId);
     const stored = await storedMessages(owner.cafeId);
     expect(stored[0]).toMatchObject({ body: "Closed on Friday", send_day: today, resent_from: sourceId, created_by: owner.ownerId });
+    // One job for each send, the first and this one.
+    expect(await messageJobs(owner.cafeId)).toBe(2);
     expect(stored[0]?.id).not.toBe(sourceId);
     const audits = await auditRows(owner.cafeId);
     expect(audits[1]).toMatchObject({ entity_id: stored[0]?.id, changes: { sendDay: today, resentFrom: sourceId } });
@@ -157,6 +182,7 @@ describe("push notifications (owner messages)", () => {
     expect((await post("/api/notifications/not-a-uuid/resend", {})).statusCode).toBe(400);
     expect(await storedMessages(owner.cafeId)).toHaveLength(2);
     expect(await storedMessages(other.cafeId)).toHaveLength(1);
+    expect(await messageJobs(owner.cafeId)).toBe(2);
   });
 
   it("lists 20 messages to a page, newest first, with the state, the send time and the counts of each", async () => {
@@ -194,31 +220,32 @@ describe("push notifications (owner messages)", () => {
     expect(page2.items).toHaveLength(1);
   });
 
-  it("tells when the next message can be sent: 20:00 café time on the taken send day", async () => {
+  it("tells when the next message can be sent: the café's next local midnight, also once the message is sent", async () => {
     const { owner, post, get } = await notificationsApp();
     expect(await get().then(pageOf)).toMatchObject({ items: [], total: 0, blocked: "none", nextSendAt: null });
     await post("/api/notifications", { text: "Today's news" });
-    const expected = await eightPm(owner.cafeId, 0);
-    expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: expected });
-    // From 20:00 the send day taken is tomorrow's, which opens at 20:00 tomorrow.
-    await context.admin.query("UPDATE app.cafe_messages SET send_day = send_day - 1, finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [owner.cafeId]);
-    await setHour(owner.cafeId, 21);
-    expect(await post("/api/notifications", { text: "Tomorrow's news" }).then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: await eightPm(owner.cafeId, 1) });
+    const midnight = await nextMidnight(owner.cafeId);
+    // 11 to 12 hours on from the café's 12:xx (fixed-offset zones have no daylight saving).
+    expect(Date.parse(midnight) - Date.now()).toBeGreaterThan(11 * 60 * 60 * 1000);
+    expect(Date.parse(midnight) - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: midnight });
+    await context.admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [owner.cafeId]);
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: midnight });
   });
 
   it("refuses a new message while one of an earlier day is still going out, and gives no time for the next", async () => {
     const { owner, post, get } = await notificationsApp();
     const first = await post("/api/notifications", { text: "Late news" });
     const firstId = pageOf(first).items[0]?.id ?? "missing";
-    // The worker did not finish it on its day: it is yesterday's and still unfinished, and the café is past 20:00.
+    // The worker did not finish it on its day (a worker outage): it is yesterday's and still unfinished.
     await context.admin.query("UPDATE app.cafe_messages SET send_day = send_day - 1 WHERE cafe_id = $1", [owner.cafeId]);
-    await setHour(owner.cafeId, 21);
     for (const response of [await post("/api/notifications", { text: "Next news" }), await post(`/api/notifications/${firstId}/resend`, {})]) {
       expect(response.statusCode).toBe(409);
       expect(response.json()).toMatchObject({ code: "CONFLICT", message: "Your last message is still going out. You can send the next one once it is sent." });
     }
     expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: null });
     expect(await storedMessages(owner.cafeId)).toHaveLength(1);
+    expect(await messageJobs(owner.cafeId)).toBe(1);
   });
 
   it("counts the audience as the cards opted in to offers of this café only", async () => {

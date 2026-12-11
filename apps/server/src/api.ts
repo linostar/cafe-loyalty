@@ -44,7 +44,7 @@ export function apiRoutes(app: FastifyInstance, options: ApiOptions, done: (erro
   void app.register(ownerAuthRoutes, { prefix: "/auth", db: options.db, mailer: options.mailer, background: options.background, dashboardUrl: options.dashboardUrl });
   void app.register(cafeRoutes, { db: options.db, publicUrl: options.publicUrl, jobs: options.jobs });
   void app.register(campaignRoutes, { db: options.db, jobs: options.jobs });
-  void app.register(notificationRoutes, { db: options.db });
+  void app.register(notificationRoutes, { db: options.db, jobs: options.jobs });
   void app.register(staffRoutes, { db: options.db });
   void app.register(feedbackRoutes, { db: options.db });
   void app.register(membersRoutes, { db: options.db, secrets: options.secrets });

@@ -1,4 +1,4 @@
-import { APPLE_PASS_LAYOUT_VERSION, APPLE_PASS_UPDATE_QUEUE, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, JOB_STATEMENT_TIMEOUT_MS, isJobQueueVersionMismatch, startJobQueue, type Database, type Job, type PgBoss } from "@cafe-loyalty/db";
+import { APPLE_PASS_LAYOUT_VERSION, APPLE_PASS_UPDATE_QUEUE, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, JOB_STATEMENT_TIMEOUT_MS, MESSAGES_QUEUE, isJobQueueVersionMismatch, startJobQueue, type Database, type Job, type PgBoss } from "@cafe-loyalty/db";
 import type { Kysely } from "kysely";
 import type { Logger } from "pino";
 import type { PassPusher } from "./apns.js";
@@ -6,7 +6,7 @@ import { pushPassUpdate } from "./apple-passes.js";
 import { trackDelivery } from "./delivery.js";
 import { writeGooglePass, type GooglePassSettings } from "./google-passes.js";
 import type { GoogleWallet } from "./google-wallet.js";
-import { MESSAGES_CRON, MESSAGES_QUEUE, sendCafeMessages } from "./messages.js";
+import { MESSAGES_CRON, sendCafeMessages } from "./messages.js";
 import { ANNOUNCE_CRON, ANNOUNCE_QUEUE, announceCampaigns } from "./offers.js";
 import { FEEDBACK_CRON, FEEDBACK_QUEUE, requestFeedback } from "./feedback.js";
 import { WIN_BACK_CRON, WIN_BACK_QUEUE, runWinBack } from "./win-back.js";
@@ -110,7 +110,7 @@ function logged(queue: string, logger: Logger, run: (job: Job, log: Logger) => P
 
 /**
  * Runs the job queue: the hourly purge, the sweep of undelivered passes every 15 minutes, the campaign announcements
- * every 5 minutes, the hourly win-back run, the owner messages every 5 minutes, the feedback requests every 15 minutes and, with APNs and Google
+ * every 5 minutes, the hourly win-back run, the owner messages (at once, from the server's job, and every 5 minutes), the feedback requests every 15 minutes and, with APNs and Google
  * Wallet, each one's pass updates (without them, those wait, queued, for a worker that has them), recording each
  * update's outcome on its pass (trackDelivery). Stopping waits for running jobs at most what is left of `shutdownTimeoutMs` after the longest
  * statement on each of the two pools (pg-boss's and the app's, both closed after it), so the worker stops in time.
@@ -158,7 +158,7 @@ export function jobQueueTask(boss: PgBoss, logger: Logger, shutdownTimeoutMs: nu
         WIN_BACK_QUEUE,
         logged(WIN_BACK_QUEUE, logger, (_job, log) => runWinBack(boss, db, log)),
       );
-      await boss.createQueue(MESSAGES_QUEUE);
+      // Created by startJobQueue above, with the queues the server sends to.
       await boss.schedule(MESSAGES_QUEUE, MESSAGES_CRON);
       await boss.work(
         MESSAGES_QUEUE,
