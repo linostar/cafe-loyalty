@@ -24,7 +24,7 @@ describe("jobQueueTask", () => {
     } as unknown as PgBoss;
     const lines: { level: number; msg: string }[] = [];
     const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as { level: number; msg: string }) });
-    const task = jobQueueTask(boss, logger, 15_000, { db: {} as Kysely<Database>, pusher: undefined, google: undefined });
+    const task = jobQueueTask(boss, logger, 15_000, { db: null as unknown as Kysely<Database>, pusher: undefined, google: undefined });
     return { task, calls, lines };
   }
 

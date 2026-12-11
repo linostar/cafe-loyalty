@@ -168,7 +168,7 @@ function isEasyPin(pin: string): boolean {
 export const staffPinSchema = z
   .string()
   // abort: a PIN of the wrong shape gets only this message, not also the guessability one.
-  .regex(new RegExp(`^\\d{${String(STAFF_PIN_MIN_LENGTH)},${String(STAFF_PIN_MAX_LENGTH)}}$`), { message: apiText("Use 6 to 12 digits."), abort: true })
+  .regex(new RegExp(`^\\d{${String(STAFF_PIN_MIN_LENGTH)},${String(STAFF_PIN_MAX_LENGTH)}}$`), { error: apiText("Use 6 to 12 digits."), abort: true })
   .refine((pin) => !isEasyPin(pin), apiText("Choose a PIN that is harder to guess than a repeated digit or a straight run such as 123456."));
 
 export const staffCreateSchema = z.object({ name: text(60), pin: staffPinSchema });
@@ -325,7 +325,7 @@ export const campaignCreateSchema = z
       .max(100)
       .refine((ids) => new Set(ids).size === ids.length, apiText("Pick each order type once.")),
   })
-  .refine((campaign) => campaign.startsMinute < campaign.endsMinute, { path: ["endsMinute"], message: apiText("End after the start, on the same day.") });
+  .refine((campaign) => campaign.startsMinute < campaign.endsMinute, { path: ["endsMinute"], error: apiText("End after the start, on the same day.") });
 
 /** A campaign as the counter applies it (AC 35). */
 export const campaignTermsSchema = z.object({
