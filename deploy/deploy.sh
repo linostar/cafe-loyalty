@@ -32,6 +32,7 @@ if [[ -n $previous ]]; then
     fail "$commit is not at or after the running ${previous% *}, so nothing was deployed; to go back, use rollback.sh."
 fi
 
+check_postgres_volume "$image"
 # Before anything changes; backup.sh skips an environment never deployed.
 "/opt/$APP/bin/backup.sh" "$env" predeploy || fail "the pre-deploy backup failed, so nothing was deployed."
 compose "$image" up -d --wait --wait-timeout 300 postgres || fail "the $env PostgreSQL did not start."
