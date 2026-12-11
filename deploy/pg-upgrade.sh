@@ -116,7 +116,7 @@ docker exec -i -e PGPASSWORD "$new" pg_restore -h localhost -U "$user" --create 
 compose "$image" run --rm -T bootstrap </dev/null || go_back "the database bootstrap failed"
 after=$(row_counts "$new") || go_back "cannot count the rows of the restored database"
 [[ $after == "$before" ]] || go_back "the restored database does not hold the same rows"
-docker exec -u postgres "$new" touch "/var/lib/postgresql/$pg_major/.upgraded" || go_back "cannot mark the upgrade as done"
+docker exec "$new" touch "/var/lib/postgresql/$pg_major/.upgraded" || go_back "cannot mark the upgrade as done"
 
 start_release "$commit" "$digest" || go_back "$commit did not get ready on PostgreSQL $pg_major"
 log "the $env database is on PostgreSQL $pg_major. The data of PostgreSQL $old stays in $aside of the volume until you remove it (README, Upgrading PostgreSQL)."
