@@ -86,6 +86,10 @@ other_majors() { tr ' ' '\n' <<<"$pg_found" | grep -vx -e "$pg_major" -e '' | tr
 # version's data it was not upgraded from: it would start on a new, empty database, and the release's migrations would
 # make that the environment's database.
 check_postgres_volume() {
+  # Before the first deploy there is nothing to lose, and reading would make the volume (backup.sh skips the
+  # environment only while there is none).
+  [[ -n $(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=pgdata) ]] ||
+    return 0
   read_postgres_volume "$1"
   local other
   other=$(other_majors)
