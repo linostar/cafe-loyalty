@@ -33,7 +33,7 @@ export interface ApiOptions {
   releaseBuiltAt: Date;
   /** Card QR keys and the phone lookup pepper, to identify the cards of visits and redemptions. */
   secrets: CustomerSecrets;
-  /** The job queue (send only), for pass updates queued with stamps and redemptions; undefined when it could not start. */
+  /** The job queue (send only), for the jobs routes queue in their transaction (pass updates, owner messages); undefined when it could not start. */
   jobs: PgBoss | undefined;
 }
 

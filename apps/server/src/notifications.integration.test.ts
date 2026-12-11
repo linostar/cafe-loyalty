@@ -225,8 +225,9 @@ describe("push notifications (owner messages)", () => {
     expect(await get().then(pageOf)).toMatchObject({ items: [], total: 0, blocked: "none", nextSendAt: null });
     await post("/api/notifications", { text: "Today's news" });
     const midnight = await nextMidnight(owner.cafeId);
-    // 11 to 12 hours on from the café's 12:xx (fixed-offset zones have no daylight saving).
-    expect(Date.parse(midnight) - Date.now()).toBeGreaterThan(11 * 60 * 60 * 1000);
+    // 11 to 12 hours on from the café's 12:xx (fixed-offset zones have no daylight saving); 10 as the lower bound, as the
+    // UTC hour can turn between the café's zone being set and this read.
+    expect(Date.parse(midnight) - Date.now()).toBeGreaterThan(10 * 60 * 60 * 1000);
     expect(Date.parse(midnight) - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
     expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: midnight });
     await context.admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [owner.cafeId]);
