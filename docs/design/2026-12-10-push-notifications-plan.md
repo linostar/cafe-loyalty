@@ -1,5 +1,7 @@
 # Push Notifications Page Implementation Plan
 
+> 2026-12-11: the 10:00 to 20:00 window in this plan was removed by the product owner's decision: messages go out at once, at any hour, on the café's date of the send (README, Push notifications).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The café owner writes one short message on a new dashboard page, the worker puts it on the wallet passes of the customers who accepted offers, and the page lists the past messages with a "Send again" action.
