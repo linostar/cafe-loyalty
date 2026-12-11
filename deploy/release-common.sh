@@ -89,10 +89,11 @@ other_majors() { tr ' ' '\n' <<<"$pg_found" | grep -vx -e "$pg_major" -e '' | tr
 check_postgres_volume() {
   # Before the first deploy there is nothing to lose, and reading would make the volume (backup.sh skips the
   # environment only while there is none).
-  [[ -n $(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=pgdata) ]] ||
-    return 0
+  local volumes other
+  volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=pgdata) ||
+    fail "cannot list the $env database volume, so nothing was deployed."
+  [[ -n $volumes ]] || return 0
   read_postgres_volume "$1"
-  local other
   other=$(other_majors)
   [[ -z $other || $pg_upgraded == yes ]] && return 0
   fail "the $env database is PostgreSQL $other data and the Compose file runs PostgreSQL $pg_major, which does not start on it, so nothing was deployed: run /opt/$APP/bin/pg-upgrade.sh $env first (README, Upgrading PostgreSQL)."

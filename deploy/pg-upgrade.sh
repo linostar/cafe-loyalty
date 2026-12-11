@@ -72,6 +72,9 @@ go_back() {
   log "$1; going back to PostgreSQL $old."
   if [[ $switched == yes ]]; then
     compose "$image" stop server worker postgres || true
+    # The marker first: without it, deploy.sh never takes the new directory for the database.
+    on_volume "rm -f /var/lib/postgresql/$pg_major/.upgraded" ||
+      fail "$1, and the upgrade's marker cannot be removed: $env is down. Remove /var/lib/postgresql/$pg_major by hand (README, Upgrading PostgreSQL)."
     remove_new_data || log "cannot remove /var/lib/postgresql/$pg_major from the $env volume; remove it before a new try."
     on_volume "if [ -d $aside ] && [ ! -e $old_data ]; then mv $aside $old_data; fi; [ -d $old_data ]" ||
       fail "cannot rename $aside back to $old_data in the $env volume: $env is down (README, Upgrading PostgreSQL)."
@@ -118,5 +121,9 @@ after=$(row_counts "$new") || go_back "cannot count the rows of the restored dat
 [[ $after == "$before" ]] || go_back "the restored database does not hold the same rows"
 docker exec "$new" touch "/var/lib/postgresql/$pg_major/.upgraded" || go_back "cannot mark the upgrade as done"
 
-start_release "$commit" "$digest" || go_back "$commit did not get ready on PostgreSQL $pg_major"
+# From here the release takes writes on the new version: going back would lose them, so a failure keeps the database.
+if ! start_release "$commit" "$digest"; then
+  report_state "$image"
+  fail "the $env database is on PostgreSQL $pg_major, but $commit did not get ready on it: $env is down. The database stays on PostgreSQL $pg_major, as the release may have written to it (README, Upgrading PostgreSQL)."
+fi
 log "the $env database is on PostgreSQL $pg_major. The data of PostgreSQL $old stays in $aside of the volume until you remove it (README, Upgrading PostgreSQL)."
