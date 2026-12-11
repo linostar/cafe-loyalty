@@ -162,7 +162,11 @@ export function jobQueueTask(boss: PgBoss, logger: Logger, shutdownTimeoutMs: nu
       await boss.schedule(MESSAGES_QUEUE, MESSAGES_CRON);
       await boss.work(
         MESSAGES_QUEUE,
-        logged(MESSAGES_QUEUE, logger, (_job, log) => sendCafeMessages(boss, db, log)),
+        logged(MESSAGES_QUEUE, logger, (job, log) => {
+          // The server's job names its café and sends only that one; the schedule's has no data and sends every café.
+          const cafeId = (job.data as { cafeId?: unknown } | null)?.cafeId;
+          return sendCafeMessages(boss, db, log, typeof cafeId === "string" ? cafeId : undefined);
+        }),
       );
       await boss.createQueue(FEEDBACK_QUEUE);
       await boss.schedule(FEEDBACK_QUEUE, FEEDBACK_CRON);

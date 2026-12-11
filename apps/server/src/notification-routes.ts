@@ -146,8 +146,9 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
         changes: resentFrom === null ? { sendDay: cafe.send_day } : { sendDay: cafe.send_day, resentFrom },
       });
       if (jobs !== undefined) {
-        // No singletonKey: the queue has the standard policy, which keeps no key unique, and a café gets at most one job a
-        // day anyway (one message a day, none while one is unfinished).
+        // The job sends this café's due messages only. No singletonKey: on this queue's standard policy a key is unique
+        // only with singletonSeconds, and a café needs no throttle: at most one 201 for each send day, and a refused send
+        // rolls back its job.
         await sendInTransaction(jobs, trx, MESSAGES_QUEUE, { cafeId: owner.cafeId });
       }
       return notificationsPage(trx, owner.cafeId, 1);

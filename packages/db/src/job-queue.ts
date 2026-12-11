@@ -34,8 +34,8 @@ const PASS_UPDATE_QUEUE: Omit<Queue, "name"> = {
 
 /**
  * Fans each café's due owner messages out to the cards opted in to offers (apps/worker/src/messages.ts). The server
- * sends a job when the owner sends a message (`{ cafeId }`, read only for the log: the job sends every café's due
- * messages), and the worker's schedule sends one every 5 minutes, the net for a message whose job was lost.
+ * sends a job when the owner sends a message (`{ cafeId }`: the job sends that café's due messages only), and the
+ * worker's schedule sends one every 5 minutes (no data: it sends every café's), the net for a message whose job was lost.
  */
 export const MESSAGES_QUEUE = "send-cafe-messages";
 
