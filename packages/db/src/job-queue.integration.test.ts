@@ -35,11 +35,12 @@ async function startFailure(connectionString: string): Promise<unknown> {
 describe("startJobQueue", () => {
   it("tells a pg-boss schema of another version, which the server runs without, from any other failure", async () => {
     // As after a later release's pg-boss upgrade, with this release rolled back.
-    await admin.query("UPDATE pgboss.version SET version = '47'");
+    // The version after this release's (48, migration 0049), then back to it.
+    await admin.query("UPDATE pgboss.version SET version = '49'");
     try {
       expect(isJobQueueVersionMismatch(await startFailure(db.appUrl))).toBe(true);
     } finally {
-      await admin.query("UPDATE pgboss.version SET version = '46'");
+      await admin.query("UPDATE pgboss.version SET version = '48'");
     }
     // A database that does not exist (CI's server trusts any password, so a wrong one would still connect).
     const unreachable = new URL(db.appUrl);
