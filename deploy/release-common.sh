@@ -62,30 +62,34 @@ compose() {
 }
 
 # Reads the environment's database volume with the Compose file's PostgreSQL image (image $1 is APP_IMAGE): sets
-# pg_major (that image's major version), pg_found (the major versions whose data the volume holds, space separated) and
-# pg_upgraded (yes when pg-upgrade.sh finished moving the data to pg_major). Each major version keeps its data in its
-# own directory of the volume (<major>/docker), and a new major version's image refuses to start while another one's is
-# there. pg-upgrade.sh renames the old version's to <major>/docker-before-upgrade, which still counts here.
+# pg_major (that image's major version), pg_active (the major versions whose data is in use: <major>/docker), pg_aside
+# (those whose data pg-upgrade.sh renamed: <major>/docker-before-upgrade), both space separated, and pg_upgraded (yes
+# when pg-upgrade.sh finished moving the data to pg_major). Each major version keeps its data in its own directory of
+# the volume, and a new major version's image refuses to start while another one's <major>/docker is there.
 read_postgres_volume() {
   local lines
   # shellcheck disable=SC2016 # The container's shell expands these.
   lines=$(compose "$1" run --rm --no-deps -T --entrypoint sh postgres -c '
     echo "$PG_MAJOR"
     if [ -e "/var/lib/postgresql/$PG_MAJOR/.upgraded" ]; then echo yes; else echo no; fi
-    for found in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then cat "$found" || exit 1; fi; done' </dev/null) ||
+    for found in /var/lib/postgresql/*/docker/PG_VERSION; do if [ -f "$found" ]; then printf "active "; cat "$found" || exit 1; fi; done
+    for found in /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then printf "aside "; cat "$found" || exit 1; fi; done' </dev/null) ||
     fail "cannot read the $env database volume."
   pg_major=$(sed -n 1p <<<"$lines")
   pg_upgraded=$(sed -n 2p <<<"$lines")
-  pg_found=$(sed -n '3,$p' <<<"$lines" | sort -un | tr '\n' ' ')
-  [[ $pg_major =~ ^[0-9]+$ && $pg_found =~ ^([0-9]+\ )*$ ]] || fail "cannot read the $env database volume (got: $lines)."
+  pg_active=$(sed -n 's/^active //p' <<<"$lines" | sort -un | tr '\n' ' ' | sed 's/ $//')
+  pg_aside=$(sed -n 's/^aside //p' <<<"$lines" | sort -un | tr '\n' ' ' | sed 's/ $//')
+  [[ $pg_major =~ ^[0-9]+$ && $pg_upgraded =~ ^(yes|no)$ && "$pg_active " =~ ^([0-9]+\ )*\ ?$ && "$pg_aside " =~ ^([0-9]+\ )*\ ?$ &&
+    $(sed -n '3,$p' <<<"$lines" | grep -cvE '^(active|aside) [0-9]+$') -eq 0 ]] || fail "cannot read the $env database volume (got: $lines)."
 }
 
-# The major versions in pg_found other than pg_major, space separated.
-other_majors() { tr ' ' '\n' <<<"$pg_found" | grep -vx -e "$pg_major" -e '' | tr '\n' ' ' | sed 's/ $//' || true; }
+# The major versions in use in the volume other than pg_major, space separated.
+other_majors() { tr ' ' '\n' <<<"$pg_active" | grep -vx -e "$pg_major" -e '' | tr '\n' ' ' | sed 's/ $//' || true; }
 
-# Refuses (before anything changes) to start the Compose file's PostgreSQL on a volume that holds another major
-# version's data it was not upgraded from: the new version would not start, and the deploy would have stopped the old
-# one.
+# Refuses (before anything changes) to start the Compose file's PostgreSQL on a volume whose data in use is another
+# major version's (the new version would not start, and the deploy would have stopped the old one), or whose upgrade to
+# it did not finish (renamed data, no marker: the new version's database may be incomplete). A marker left by an earlier
+# upgrade never accepts another version's data in use.
 check_postgres_volume() {
   # Before the first deploy there is nothing to lose, and reading would make the volume (backup.sh skips the
   # environment only while there is none).
@@ -95,7 +99,8 @@ check_postgres_volume() {
   [[ -n $volumes ]] || return 0
   read_postgres_volume "$1"
   other=$(other_majors)
-  [[ -z $other || $pg_upgraded == yes ]] && return 0
+  [[ -n $other || (-n $pg_aside && $pg_upgraded != yes) ]] || return 0
+  [[ -n $other ]] || fail "the upgrade of the $env database to PostgreSQL $pg_major did not finish (PostgreSQL $pg_aside data renamed, no marker), so nothing was deployed: see README, Upgrading PostgreSQL."
   fail "the $env database is PostgreSQL $other data and the Compose file runs PostgreSQL $pg_major, which does not start on it, so nothing was deployed: run /opt/$APP/bin/pg-upgrade.sh $env first (README, Upgrading PostgreSQL)."
 }
 

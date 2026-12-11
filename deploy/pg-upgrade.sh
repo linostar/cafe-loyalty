@@ -25,7 +25,9 @@ ensure_image "$commit" "$digest"
 
 read_postgres_volume "$image"
 old=$(other_majors)
-if [[ $pg_upgraded == yes || -z $old ]]; then
+if [[ -z $old ]]; then
+  [[ -z $pg_aside || $pg_upgraded == yes ]] ||
+    fail "an earlier pg-upgrade.sh did not finish (PostgreSQL $pg_aside data renamed, no marker): go back as in README, Upgrading PostgreSQL, then run this again."
   log "the $env database is on PostgreSQL $pg_major already; nothing to do."
   exit 0
 fi
@@ -37,13 +39,22 @@ PGPASSWORD=$(env_value "$dir/database.env" POSTGRES_PASSWORD)
 export PGPASSWORD
 [[ -n $user && -n $database && -n $PGPASSWORD ]] || fail "$dir/database.env lacks POSTGRES_USER, POSTGRES_PASSWORD or DATABASE_NAME."
 postgres_container() {
-  docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres
+  docker ps "$@" -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres
 }
-running=$(postgres_container)
-[[ -n $running && $running != *$'\n'* ]] || fail "the $env PostgreSQL container is not running."
-# shellcheck disable=SC2016 # The container's shell expands it.
-[[ $(docker exec "$running" sh -c 'echo "$PG_MAJOR"') == "$old" ]] ||
-  fail "the running $env PostgreSQL is not version $old, whose data the volume holds."
+running=$(postgres_container -a)
+[[ -n $running && $running != *$'\n'* ]] || fail "the $env PostgreSQL container is missing (or there are several)."
+[[ $(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$running" | sed -n 's/^PG_MAJOR=//p') == "$old" ]] ||
+  fail "the $env PostgreSQL container is not version $old, whose data the volume holds."
+# An earlier run stopped before it renamed the old data (the machine went down): the old version starts again here.
+if [[ $(docker inspect --format '{{.State.Running}}' "$running") != true ]]; then
+  log "starting the stopped PostgreSQL $old of $env."
+  docker start "$running" >/dev/null || fail "cannot start the $env PostgreSQL $old."
+  for _ in $(seq 120); do
+    [[ $(docker inspect --format '{{.State.Health.Status}}' "$running") == healthy ]] && break
+    sleep 1
+  done
+  [[ $(docker inspect --format '{{.State.Health.Status}}' "$running") == healthy ]] || fail "the $env PostgreSQL $old did not get healthy."
+fi
 old_image=$(docker inspect --format '{{.Config.Image}}' "$running")
 
 # Room for the new version's copy of the data and the dump, with a margin.
