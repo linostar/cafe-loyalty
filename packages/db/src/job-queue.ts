@@ -64,7 +64,7 @@ export interface JobQueueOptions {
 /**
  * pg-boss as this app runs it. The schema is the migrator's (packages/db/migrations/0007_job_queue.sql) and the app
  * role may not change it, so everything that would create or alter tables is off; start() refuses a database whose
- * pg-boss schema version differs from this library's.
+ * pg-boss schema version is older than this library's, and runs on a newer one with a warning (pg-boss 12.41).
  */
 export function createJobQueue(connectionString: string, logger: Pick<Logger, "error" | "warn">, options: JobQueueOptions): PgBoss {
   const boss = new PgBoss({
@@ -133,8 +133,8 @@ export async function queueChangedPasses(boss: PgBoss, trx: Transaction<Database
 }
 
 /**
- * Whether start() failed because the database's pg-boss schema is another version than this library's (a later
- * release migrated it, or this one is ahead of the migrations): pg-boss's own error, matched by its message.
+ * Whether start() failed because the database's pg-boss schema is older than this library's (this release is ahead
+ * of the migrations; a newer schema is accepted): pg-boss's own error, matched by its message.
  */
 export const isJobQueueVersionMismatch = (error: unknown): boolean =>
   error instanceof Error && error.message === "pg-boss database requires migrations";
