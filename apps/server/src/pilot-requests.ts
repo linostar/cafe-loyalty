@@ -1,6 +1,7 @@
 import { normalizePhoneInput, ownerEmailSchema, parseHolderName, PRODUCT_NAME } from "@cafe-loyalty/shared";
 import type { FastifyBaseLogger, FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
 import type { BackgroundTasks } from "./background.js";
+import { logRefusal } from "./http-errors.js";
 import type { EmailMessage, Mailer } from "./mailer.js";
 import { clientKey, RateLimiter } from "./rate-limit.js";
 
@@ -122,13 +123,14 @@ export const pilotRequests: FastifyPluginCallback<PilotRequestOptions> = (app, o
     log.info("pilot request email sent");
   }
 
-  app.post("/pilot-request", (request: FastifyRequest, reply) => {
+  app.post("/pilot-request", { config: { protectedBy: "origin" } }, (request: FastifyRequest, reply) => {
     const form: Record<string, string> =
       typeof request.body === "object" && request.body !== null
         ? Object.fromEntries(Object.entries(request.body).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
         : {};
     const lang = form.lang === "ar" ? "ar" : "en";
     if (request.headers.origin !== landing) {
+      logRefusal(request, 403);
       return reply.code(403).header("cache-control", "no-store").type("text/plain; charset=utf-8").send("Send this form from the landing page.");
     }
     if ((form.website ?? "") !== "") {

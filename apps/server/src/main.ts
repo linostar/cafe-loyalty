@@ -2,6 +2,7 @@ import { JOB_STATEMENT_TIMEOUT_MS, createDatabase, createJobQueue, isJobQueueVer
 import { formatStartupFailure } from "@cafe-loyalty/shared";
 import { apiRoutes } from "./api.js";
 import { buildApp } from "./app.js";
+import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
 import { BackgroundTasks } from "./background.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
 import { customerPages } from "./customer-pages.js";
@@ -147,6 +148,16 @@ try {
     const recut = await recutStampMasks(database.db, app.log);
     if (recut > 0) {
       app.log.info({ recut }, "stamp silhouettes cut again");
+    }
+  });
+  // Recovery emails stored before they were encrypted (migration 0044), or written since by a previous release.
+  background.run("card email encryption", async () => {
+    // Best effort, and never a reason not to serve: what is left is read from the clear value meanwhile.
+    const result = await encryptCardEmails(database.db, secrets, app.log);
+    if (!emailEncryptionComplete(result)) {
+      app.log.warn(result, "card emails are not all encrypted and readable: the next start or the encrypt-card-emails command takes up the rest; an unreadable one needs its key back in PHONE_ENCRYPTION_KEYS");
+    } else if (result.encrypted > 0) {
+      app.log.info(result, "card emails encrypted");
     }
   });
 } catch (error) {

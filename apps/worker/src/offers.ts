@@ -14,7 +14,7 @@ export const ANNOUNCE_BATCH = 500;
 /**
  * Announces each campaign whose window is open now (with ANNOUNCE_MIN_MINUTES_LEFT to go) to the cards opted in to
  * offers (AC 4), once per campaign and card, and to a card at most once a day in the café's time zone, so a card gets
- * at most one notifying pass update a day (AC 14). The campaigns come from a function that runs as the owner role and
+ * at most one notifying pass update a day (AC 14); a card an owner's message notified that day is skipped too. The campaigns come from a function that runs as the owner role and
  * returns ids only (migration 0013); each café's announcements are made inside withCafe, holding the café's row, so two
  * runs cannot both pass the daily cap. An announcement marks the card's passes changed (a trigger), and their updates
  * are queued in the same transaction.
@@ -74,6 +74,19 @@ export async function announceCampaigns(boss: PgBoss, db: Kysely<Database>, logg
                           inner.and([inner("card_lapses.closed_at", "is", null), inner("card_lapses.expires_at", ">", sql<Date>`now()`)]),
                         ]),
                       ),
+                  ),
+                ),
+              )
+              // A message of the café's owner that notified the card today counts against the same cap (AC 14).
+              .where((outer) =>
+                outer.not(
+                  outer.exists(
+                    outer
+                      .selectFrom("card_messages")
+                      .select("card_messages.card_id")
+                      .whereRef("card_messages.card_id", "=", "cards.id")
+                      .where("card_messages.notify", "=", true)
+                      .where("card_messages.created_at", ">=", sql<Date>`date_trunc('day', now() AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone`),
                   ),
                 ),
               )

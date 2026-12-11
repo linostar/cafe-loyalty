@@ -17,7 +17,6 @@ permissions:
 
 env:
   COMMIT: ${{ github.event.workflow_run.head_sha }}
-  TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa # 0.75.0, multi-arch index
 
 jobs:
   build:
@@ -53,9 +52,12 @@ jobs:
             --build-arg SOURCE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
 
       # Before the push: an image with a secret or a known vulnerability that has a fix never reaches the registry.
+      # Trivy's image is pinned by digest in deploy/ci/trivy.Dockerfile, where Dependabot reads it.
       - name: Scan the image for secrets and vulnerabilities
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image --no-progress \
+          trivy=$(sed -n 's/^FROM //p' deploy/ci/trivy.Dockerfile)
+          [[ $trivy =~ ^aquasec/trivy:[0-9.]+@sha256:[0-9a-f]{64}$ ]]
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$trivy" image --no-progress \
             --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:$COMMIT"
 
       - name: Push to GHCR

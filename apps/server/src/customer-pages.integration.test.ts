@@ -2,9 +2,10 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node
 import { signEmailUndoToken, signFeedbackToken } from "@cafe-loyalty/db";
 import { STAMP_SHAPE_PATHS } from "@cafe-loyalty/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hashToken } from "./credentials.js";
-import { decryptPhone } from "./customer-crypto.js";
+import { emailEncryptionComplete, encryptCardEmails } from "./card-emails.js";
+import { decryptPhone, emailLookup, readCardEmail } from "./customer-crypto.js";
 import { MIN_SIGNUP_MS } from "./customer-pages.js";
 import { stampPicturePng } from "./stamp-picture.js";
 import { OPERATOR_NAME, PUBLIC_URL, TEST_SECRETS, useApiHarness, withCookie, type Harness, type SignedUpOwner } from "./testing/api-harness.js";
@@ -32,8 +33,8 @@ async function join(app: FastifyInstance, code: string, phone: string, extra: Re
 const secretOf = (response: LightMyRequestResponse): string => /^\/c\/([A-Za-z0-9_-]{43})\?/.exec(String(response.headers.location))?.[1] ?? "missing";
 
 async function cardRow(secret: string) {
-  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date }>(
-    "SELECT id, cafe_id, customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at FROM app.cards WHERE web_secret_hash = $1",
+  const { rows } = await context.admin.query<{ id: string; cafe_id: string; customer_id: string | null; claimed_customer_id: string | null; epoch: number; email: string | null; offers_opt_in_at: Date | null; privacy_accepted_at: Date; privacy_notice_version: number }>(
+    "SELECT id, cafe_id, customer_id, claimed_customer_id, epoch, email, offers_opt_in_at, privacy_accepted_at, privacy_notice_version FROM app.cards WHERE web_secret_hash = $1",
     [hashToken(secret)],
   );
   return rows[0];
@@ -77,10 +78,10 @@ describe("signup page", () => {
 describe("signup", () => {
   it("creates a card linked to the number, which is stored only as a hash and ciphertext (AC 4, 6)", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
-    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦");
+    const response = await join(app, code, "٧٠ ١٢٣ ٤٥٦", { notice: "2" });
     expect(response.statusCode).toBe(303);
     const card = await cardRow(secretOf(response));
-    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null });
+    expect(card).toMatchObject({ cafe_id: owner.cafeId, epoch: 1, email: null, offers_opt_in_at: null, privacy_notice_version: 2 });
     expect(card?.privacy_accepted_at).toBeInstanceOf(Date);
     const { rows } = await context.admin.query<{ phone_lookup: Buffer; phone_ciphertext: Buffer; phone_key_id: string }>(
       "SELECT phone_lookup, phone_ciphertext, phone_key_id FROM app.customers WHERE id = $1",
@@ -92,14 +93,43 @@ describe("signup", () => {
     expect(await auditActions(owner.cafeId)).toContain("card.created");
   });
 
+  it("records the privacy notice the form showed: a form from before the notice field, or with no known version, counts as notice 1", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=en` })).body).toContain('<input type="hidden" name="notice" value="2">');
+    const recorded = async (extra: Record<string, string>) => (await cardRow(secretOf(await join(app, code, uniquePhone(), extra))))?.privacy_notice_version;
+    expect(await recorded({ notice: "2" })).toBe(2);
+    // A page opened before the deploy has no field: its holder accepted notice 1, which keeps the number from the café.
+    expect(await recorded({})).toBe(1);
+    expect(await recorded({ notice: "1" })).toBe(1);
+    for (const notice of ["3", "0", "", "2x", "02.0", "999"]) {
+      expect({ notice, recorded: await recorded({ notice }) }).toEqual({ notice, recorded: 1 });
+    }
+  });
+
+  it("clears the privacy tick on a form sent back with an error when it was given under an older notice", async () => {
+    const { app, code } = await cafeWithJoinCode();
+    const ticked = /<input type="checkbox" name="privacy" value="yes"[^>]* checked>/;
+    const returned = async (extra: Record<string, string>) => {
+      const response = await join(app, code, uniquePhone(), { email: "not an email", ...extra });
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toContain('<input type="hidden" name="notice" value="2">');
+      return response.body;
+    };
+    // Ticked under the current notice: kept, so only the email needs fixing.
+    expect(await returned({ notice: "2" })).toMatch(ticked);
+    // Ticked under notice 1 (or a form from before the field): the page now shows notice 2, which must be accepted anew.
+    expect(await returned({ notice: "1" })).not.toMatch(ticked);
+    expect(await returned({})).not.toMatch(ticked);
+  });
+
   it("asks for the holder's name and the number's country code, stores the name on the card, and never logs or audits it", async () => {
     const { app, code, owner, logs } = await cafeWithJoinCode();
     const page = await app.inject({ method: "GET", url: `/join/${code}?lang=en` });
     expect(page.body).toMatch(/<input id="name" name="name" type="text" autocomplete="name" required maxlength="60" value="" aria-describedby="name-hint">/);
     expect(page.body).toMatch(/<input id="country-code" name="countryCode" type="text" inputmode="tel" autocomplete="tel-country-code" dir="ltr" required value="\+961" aria-describedby="country-code-hint">/);
     expect(page.body).toContain("+961 is Lebanon.");
-    expect(page.body).toContain("The café sees your card and your name, not your number.");
-    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("يرى المقهى بطاقتك واسمك لا رقمك.");
+    expect(page.body).toContain(" can also see your number and recovery email");
+    expect((await app.inject({ method: "GET", url: `/join/${code}?lang=ar` })).body).toContain("ويمكن لمالك المقهى");
     const holderOf = async (response: LightMyRequestResponse) =>
       (await context.admin.query<{ holder_name: string | null }>("SELECT holder_name FROM app.cards WHERE web_secret_hash = $1", [hashToken(secretOf(response))])).rows[0]?.holder_name;
     const phoneOf = async (response: LightMyRequestResponse) => {
@@ -188,7 +218,7 @@ describe("signup", () => {
   it("keeps everything typed when the email is not an address, and makes no card", async () => {
     const { app, code, owner } = await cafeWithJoinCode();
     const phone = uniquePhone();
-    const response = await join(app, code, phone, { email: "nour@example", offers: "yes" });
+    const response = await join(app, code, phone, { email: "nour@example", offers: "yes", notice: "2" });
     expect(response.statusCode).toBe(400);
     expect(response.body).toContain('<p class="field-error" id="email-error" role="alert">Enter an email address in Latin letters');
     expect(response.body).toMatch(/id="email" name="email" type="email" autocomplete="email" dir="ltr" value="nour@example" aria-describedby="email-hint email-error" aria-invalid="true"/);
@@ -196,7 +226,7 @@ describe("signup", () => {
     expect(response.body).toContain('name="offers" value="yes" checked');
     expect(response.body).toMatch(/name="privacy" value="yes" required aria-describedby="privacy-text" checked/);
     // Offers start ticked, but a customer who unticked them gets the form back unticked (AC 4).
-    const unticked = await join(app, code, uniquePhone(), { email: "nour@example" });
+    const unticked = await join(app, code, uniquePhone(), { email: "nour@example", notice: "2" });
     expect(unticked.statusCode).toBe(400);
     expect(unticked.body).toContain('<input type="checkbox" name="offers" value="yes"> ');
     expect(unticked.body).not.toContain('name="offers" value="yes" checked');
@@ -230,6 +260,8 @@ describe("signup", () => {
     // Already here: a different, unlinked card; the existing card is untouched.
     expect(alreadyHere?.id).not.toBe(originalCard?.id);
     expect(alreadyHere?.customer_id).toBeNull();
+    // It remembers the number it asked for, to take it when the existing card is deleted (card-deletion.ts).
+    expect(alreadyHere?.claimed_customer_id).toBe(originalCard?.customer_id);
     expect(await cardRow(secretOf(original))).toMatchObject({ id: originalCard?.id, epoch: 1 });
   });
 
@@ -619,6 +651,9 @@ describe("web card", () => {
     await second.app.inject({ method: "POST", url: `/c/${there}/delete`, ...formBody({ confirm: "yes" }) });
     expect(await customerCount()).toBe(0);
     expect(await auditActions(first.owner.cafeId)).toContain("card.deleted");
+    // The customer's own deletion: no actor, and a source that tells it from an owner's or the operator's (Members).
+    const { rows: audited } = await context.admin.query("SELECT actor_type, actor_id, entity_type, changes FROM app.audit_log WHERE cafe_id = $1 AND action = 'card.deleted'", [first.owner.cafeId]);
+    expect(audited).toEqual([{ actor_type: "system", actor_id: null, entity_type: "card", changes: { source: "customer" } }]);
   });
 
   it("shows the saved notice in the section that saved, and keeps it when switching language", async () => {
@@ -1141,6 +1176,182 @@ describe("email change undo", () => {
     const blocked = await h.app.inject({ method: "POST", url: path, ...formBody({ email: "rana@example.com", lang: "en" }) });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.body).toContain("Too many attempts.");
+  });
+});
+
+describe("recovery emails at rest (migration 0044)", () => {
+  interface Stored {
+    id: string;
+    cafe_id: string;
+    email: string | null;
+    email_lookup: Buffer | null;
+    email_ciphertext: Buffer | null;
+    email_key_id: string | null;
+  }
+  const stored = async (cardId: string): Promise<Stored> => {
+    const { rows } = await context.admin.query<Stored>("SELECT id, cafe_id, email, email_lookup, email_ciphertext, email_key_id FROM app.cards WHERE id = $1", [cardId]);
+    if (rows[0] === undefined) {
+      throw new Error("No such card.");
+    }
+    return rows[0];
+  };
+  /** The address in the card's ciphertext alone; a test fails if it does not decrypt. */
+  const encrypted = (row: Stored): string | null =>
+    readCardEmail(TEST_SECRETS, { cafeId: row.cafe_id, cardId: row.id }, { ...row, email: null }, {
+      error: () => {
+        throw new Error("The stored address did not decrypt.");
+      },
+    });
+  /** The clear value, the lookup and the ciphertext all hold `email` (or nothing, for null). */
+  const expectInStep = async (cardId: string, email: string | null) => {
+    const row = await stored(cardId);
+    expect(row.email).toBe(email);
+    expect(encrypted(row)).toBe(email);
+    expect(row.email_lookup?.toString("hex") ?? null).toBe(email === null ? null : emailLookup(TEST_SECRETS, email).toString("hex"));
+    expect(row.email_key_id === null).toBe(email === null);
+  };
+  const setEmail = async (h: Harness, secret: string, email: string) => {
+    const response = await h.app.inject({ method: "POST", url: `/c/${secret}/email`, ...formBody(email === "" ? { remove: "yes", lang: "en" } : { email, lang: "en" }) });
+    await h.background.drain();
+    return response;
+  };
+  const quiet = { error: () => undefined };
+
+  it("keeps the clear value, the lookup and the ciphertext in step through signup, a change, an undo and a removal", async () => {
+    const h = await cafeWithJoinCode();
+    const first = `rana-${randomUUID()}@example.com`;
+    const second = `sami-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: first }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    await expectInStep(cardId, first);
+    // A card without an address has none of the four.
+    await expectInStep((await cardRow(secretOf(await join(h.app, h.code, uniquePhone()))))?.id ?? "missing", null);
+    await setEmail(h, secret, second);
+    await expectInStep(cardId, second);
+    const undoPath = new RegExp(`${PUBLIC_URL}(/u/[A-Za-z0-9._-]+)`).exec(h.mailer.sent[0]?.text ?? "")?.[1] ?? "missing";
+    const undone = await h.app.inject({ method: "POST", url: undoPath, ...formBody({ email: first, lang: "en" }) });
+    expect(undone.statusCode).toBe(303);
+    await expectInStep(cardId, first);
+    await setEmail(h, secretOf(undone), "");
+    await expectInStep(cardId, null);
+  });
+
+  it("shows the settings page and tells the old address from the ciphertext alone", async () => {
+    const h = await cafeWithJoinCode();
+    const email = `rana-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // The clear column cannot be emptied beside its lookup (cards_email_pair), so it gets another address: nothing may
+    // read it. The lookup is not touched, so the ciphertext stays (the trigger acts on a changed lookup).
+    await context.admin.query("UPDATE app.cards SET email = 'decoy@example.org' WHERE id = $1", [cardId]);
+    expect(encrypted(await stored(cardId))).toBe(email);
+    const settings = (await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body;
+    expect(settings).toContain("r•••@example.com");
+    expect(settings).not.toContain("example.org");
+    await setEmail(h, secret, `sami-${randomUUID()}@example.com`);
+    expect(h.mailer.sent.map((mail) => mail.to)).toEqual([email]);
+  });
+
+  it("drops the ciphertext when a previous release writes another address, and start-up encrypts it, once", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: `rana-${randomUUID()}@example.com` }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // As the release before this one writes it: the address and its lookup, knowing no other column.
+    const later = `layla-${randomUUID()}@example.com`;
+    await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, later, emailLookup(TEST_SECRETS, later)]);
+    expect(await stored(cardId)).toMatchObject({ email: later, email_ciphertext: null, email_key_id: null });
+    // Read from the clear value meanwhile.
+    expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).toContain("l•••@example.com");
+    const first = await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet, 1);
+    expect(first.encrypted).toBeGreaterThanOrEqual(1);
+    expect(first).toMatchObject({ failedCafes: 0, remaining: 0, unreadable: 0 });
+    await expectInStep(cardId, later);
+    const before = await stored(cardId);
+    // A second run finds nothing, and leaves what the first wrote.
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 0 });
+    expect((await stored(cardId)).email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
+    // Removing an address the old way leaves no ciphertext behind either.
+    await context.admin.query("UPDATE app.cards SET email = NULL, email_lookup = NULL WHERE id = $1", [cardId]);
+    await expectInStep(cardId, null);
+  });
+
+  it("never encrypts an address that changed while the start-up run was reading it", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone()));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    const first = `rana-${randomUUID()}@example.com`;
+    const second = `sami-${randomUUID()}@example.com`;
+    await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, first, emailLookup(TEST_SECRETS, first)]);
+    // Another session changes the address and holds the row while the run, which read the first one, waits to write.
+    await context.admin.query("BEGIN");
+    let run: ReturnType<typeof encryptCardEmails>;
+    try {
+      await context.admin.query("UPDATE app.cards SET email = $2, email_lookup = $3 WHERE id = $1", [cardId, second, emailLookup(TEST_SECRETS, second)]);
+      run = encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+      // Until the run's write waits on this row: only then does the commit decide what it writes.
+      await vi.waitFor(
+        async () => {
+          const { rows } = await context.admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'");
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+    } finally {
+      await context.admin.query("COMMIT");
+    }
+    // The pass says what it left: the card it skipped, and nothing it could call done.
+    expect(await run).toEqual({ encrypted: 0, failedCafes: 0, remaining: 1, unreadable: 0 });
+    // The run read the first address and wrote nothing once it saw the second: no ciphertext of the first beside it.
+    expect(await stored(cardId)).toMatchObject({ email: second, email_ciphertext: null, email_key_id: null });
+    // A second pass finishes it and reports nothing left.
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 1, failedCafes: 0, remaining: 0, unreadable: 0 });
+    await expectInStep(cardId, second);
+  });
+
+  it("treats a ciphertext that does not decrypt as no address, and logs ids only", async () => {
+    const h = await cafeWithJoinCode();
+    const email = `rana-${randomUUID()}@example.com`;
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    await context.admin.query("UPDATE app.cards SET email_ciphertext = decode(repeat('00', 40), 'hex') WHERE id = $1", [cardId]);
+    const settings = await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` });
+    expect(settings.statusCode).toBe(200);
+    expect(settings.body).not.toContain("•••@");
+    const logged = h.logs.filter((line) => line.includes("card email could not be decrypted"));
+    expect(logged.length).toBeGreaterThan(0);
+    expect(JSON.parse(logged[0] ?? "{}")).toMatchObject({ cafeId: h.owner.cafeId, cardId });
+    expect(h.logs.join("")).not.toContain(email);
+  });
+
+  it("counts an address encrypted with a key the keyring lacks, and leaves it as it is", async () => {
+    const h = await cafeWithJoinCode();
+    const secret = secretOf(await join(h.app, h.code, uniquePhone(), { email: `rana-${randomUUID()}@example.com` }));
+    const cardId = (await cardRow(secret))?.id ?? "missing";
+    // As after a key was taken out of PHONE_ENCRYPTION_KEYS, or a backup restored beside another keyring.
+    const { rows } = await context.admin.query<{ email_key_id: string }>("SELECT email_key_id FROM app.cards WHERE id = $1", [cardId]);
+    await context.admin.query("UPDATE app.cards SET email_key_id = 'gone' WHERE id = $1", [cardId]);
+    const before = await stored(cardId);
+    try {
+      const result = await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet);
+      expect(result).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 1 });
+      expect(emailEncryptionComplete(result)).toBe(false);
+      // Not overwritten from the clear value: the ciphertext and its key id are what they were.
+      const after = await stored(cardId);
+      expect(after.email_key_id).toBe("gone");
+      expect(after.email_ciphertext?.equals(before.email_ciphertext ?? Buffer.alloc(0))).toBe(true);
+      // It reads as no address meanwhile (logged), never as the clear value.
+      expect((await h.app.inject({ method: "GET", url: `/c/${secret}/settings?lang=en` })).body).not.toContain("•••@");
+    } finally {
+      await context.admin.query("UPDATE app.cards SET email_key_id = $2 WHERE id = $1", [cardId, rows[0]?.email_key_id]);
+    }
+    expect(await encryptCardEmails(context.testDb.app.db, TEST_SECRETS, quiet)).toEqual({ encrypted: 0, failedCafes: 0, remaining: 0, unreadable: 0 });
+  });
+
+  it("refuses a ciphertext without its key id, or on a card with no address", async () => {
+    const h = await cafeWithJoinCode();
+    const cardId = (await cardRow(secretOf(await join(h.app, h.code, uniquePhone()))))?.id ?? "missing";
+    await expect(context.admin.query("UPDATE app.cards SET email_ciphertext = decode('00', 'hex') WHERE id = $1", [cardId])).rejects.toMatchObject({ code: "23514" });
+    await expect(context.admin.query("UPDATE app.cards SET email_ciphertext = decode('00', 'hex'), email_key_id = 'p1' WHERE id = $1", [cardId])).rejects.toMatchObject({ code: "23514" });
   });
 });
 

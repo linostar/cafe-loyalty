@@ -14,5 +14,6 @@ overrides:
   fast-uri@4: ^4.2.3
   # undici (jsdom, tests only) before 8.12.2: GHSA-2m5v-pch6-74hx and four more.
   undici@8: ^8.12.2
-  # minimatch (typescript-eslint's parser, lint only) from 7 to before 11.0.1: GHSA-g3hv-75wg-m249.
-  "@typescript-eslint/typescript-estree>minimatch": ^11.0.1
+  # minimatch (typescript-eslint's parser, lint only) before 11.0.8: GHSA-g3hv-75wg-m249 (fixed in 11.0.1),
+  # GHSA-cf2h-pxjq-68xw (11.0.7), GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 (11.0.8).
+  "@typescript-eslint/typescript-estree>minimatch": ^11.0.8

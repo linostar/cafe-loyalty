@@ -2,10 +2,12 @@ import { arabicOr } from "@cafe-loyalty/shared";
 import { createHash } from "node:crypto";
 import {
   feedbackUrl,
+  googleCardMessage,
   googleLoyaltyClass,
   googleLoyaltyObject,
   googleOfferMessage,
   loadCafeBranding,
+  loadCardMessage,
   loadCardOffer,
   loadFeedbackRequest,
   offerKey,
@@ -38,7 +40,9 @@ export interface GooglePassSettings {
  * change. The first write after an offer's announcement, on the day it was announced, to a pass that existed by then,
  * adds the message that notifies (AC 14), unless the card's Apple pass is on a device (Wallet tells that one itself,
  * and AC 14 counts per card). The pass records it before the write, so a retry, or a write whose answer was lost,
- * never notifies twice; a failed one does not notify at all (logged; the offer still shows).
+ * never notifies twice; a failed one does not notify at all (logged; the offer still shows). The café's message is
+ * shown on every current object and notifies in the same way (message_notified_at), but only when the offer does not
+ * notify in the same write: a card is never given two notifications by one write.
  */
 export async function writeGooglePass(
   db: Kysely<Database>,
@@ -51,7 +55,7 @@ export async function writeGooglePass(
     const pass = await trx
       .selectFrom("google_passes")
       .innerJoin("cards", "cards.id", "google_passes.card_id")
-      .select(["google_passes.card_id", "google_passes.epoch", "google_passes.offer_notified_at", "google_passes.created_at", "cards.epoch as card_epoch", "cards.stamps", "cards.holder_name"])
+      .select(["google_passes.card_id", "google_passes.epoch", "google_passes.offer_notified_at", "google_passes.message_notified_at", "google_passes.created_at", "cards.epoch as card_epoch", "cards.stamps", "cards.holder_name"])
       .where("google_passes.id", "=", job.passId)
       .executeTakeFirst();
     if (pass === undefined) {
@@ -63,6 +67,7 @@ export async function writeGooglePass(
       classHash: (await trx.selectFrom("cafes").select("google_class_hash").where("id", "=", job.cafeId).executeTakeFirstOrThrow()).google_class_hash,
       program: await trx.selectFrom("loyalty_programs").select(["stamps_required", "reward_name_ar", "reward_name_en"]).executeTakeFirst(),
       offers: await loadCardOffer(trx, pass.card_id),
+      message: await loadCardMessage(trx, pass.card_id),
       feedback: await loadFeedbackRequest(trx, pass.card_id),
       appleOnDevice:
         (await trx
@@ -130,6 +135,18 @@ export async function writeGooglePass(
   if (notify) {
     await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ offer_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
   }
+  const message = current ? found.message : undefined;
+  // The same rules for the café's message, and only when the offer does not notify in this write (the offer wins).
+  const notifyMessage =
+    !notify &&
+    message !== undefined &&
+    message.mayNotify &&
+    !found.appleOnDevice &&
+    pass.created_at < message.sentAt &&
+    (pass.message_notified_at === null || pass.message_notified_at < message.sentAt);
+  if (notifyMessage) {
+    await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ message_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
+  }
   const object = googleLoyaltyObject(settings.issuerId, {
     cafeId: job.cafeId,
     cardId: pass.card_id,
@@ -139,13 +156,17 @@ export async function writeGooglePass(
     program: program === undefined ? undefined : { stampsRequired: program.stamps_required, rewardNameAr: arabicOr(program.reward_name_ar, program.reward_name_en), rewardNameEn: program.reward_name_en },
     qr: current ? signCardQr(settings, { cardId: pass.card_id, cafeId: job.cafeId, epoch: pass.epoch }) : null,
     offer,
+    message,
     feedbackUrl: current && found.feedback !== undefined ? feedbackUrl(settings.publicUrl, settings, found.feedback) : undefined,
     look: cafe,
   }, settings.publicUrl);
   let result: SaveResult;
   try {
-    result = await wallet.save(loyaltyClass, object, current, notify ? googleOfferMessage(offer) : undefined);
+    result = await wallet.save(loyaltyClass, object, current, notify ? googleOfferMessage(offer) : notifyMessage ? googleCardMessage(message) : undefined);
   } catch (error) {
+    if (notifyMessage) {
+      logger.warn({ message: message.messageId }, "google message notification may not have been sent: the write failed");
+    }
     if (notify) {
       // Recorded as told already, so the retry writes the offer silently: unless Google applied the write and only its
       // answer was lost, this notification is not sent (AC 14 over AC 42).
@@ -153,6 +174,6 @@ export async function writeGooglePass(
     }
     throw error;
   }
-  logger.info({ result, notified: notify }, "google pass written");
+  logger.info({ result, notified: notify || notifyMessage }, "google pass written");
   return { result };
 }

@@ -124,6 +124,26 @@ describe("cards", () => {
     }
   });
 
+  it("keep an encrypted email inside their café, and drop it when a release from before it writes another address (migration 0044)", async () => {
+    const { cardId } = await signUp(cafeA, hash("+96170000010"));
+    const read = (cafeId: string) => withCafe(testDb.app.db, cafeId, (trx) => trx.selectFrom("cards").select(["email_ciphertext", "email_key_id"]).where("id", "=", cardId).execute());
+    const ciphertext = randomBytes(40);
+    await withCafe(testDb.app.db, cafeA, (trx) =>
+      trx.updateTable("cards").set({ email: "layla@example.com", email_lookup: hash("layla@example.com"), email_ciphertext: ciphertext, email_key_id: "p1" }).where("id", "=", cardId).execute(),
+    );
+    expect(await read(cafeA)).toEqual([{ email_ciphertext: ciphertext, email_key_id: "p1" }]);
+    // Another café neither reads nor changes it.
+    expect(await read(cafeB)).toEqual([]);
+    const theirs = await withCafe(testDb.app.db, cafeB, (trx) => trx.updateTable("cards").set({ email_ciphertext: null, email_key_id: null }).where("id", "=", cardId).executeTakeFirst());
+    expect(theirs.numUpdatedRows).toBe(0n);
+    // The same address written again without the ciphertext keeps it; another address written without one drops it.
+    const oldStyle = (email: string) => withCafe(testDb.app.db, cafeA, (trx) => trx.updateTable("cards").set({ email, email_lookup: hash(email) }).where("id", "=", cardId).execute());
+    await oldStyle("layla@example.com");
+    expect(await read(cafeA)).toEqual([{ email_ciphertext: ciphertext, email_key_id: "p1" }]);
+    await oldStyle("sami@example.com");
+    expect(await read(cafeA)).toEqual([{ email_ciphertext: null, email_key_id: null }]);
+  });
+
   it("can be updated across a customer's cafés by switching café inside one transaction", async () => {
     const phone = hash("+96170000009");
     const first = await signUp(cafeA, phone);

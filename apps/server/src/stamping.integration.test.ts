@@ -271,6 +271,16 @@ describe("stamping", () => {
     await sync(app, [await visit(app, qr, { at: new Date(Date.now() - 120 * MINUTE) })]);
     expect(await sync(app, [await visit(app, { kind: "phone", phone: "+96170404505" })])).toEqual([{ status: "rejected", code: "PHONE_DISPUTED" }]);
     expect(await stampsOf(rows[0]?.id ?? "")).toBe(6);
+    // The owner, who knows the customer, confirms the number is the first card's holder's: its number stamps again.
+    const listed = (await app.as("POST", "/api/members", { page: 1 })).json<{ items: { cardId: string; phoneDisputedAt: string | null }[] }>().items;
+    const phoneDisputedAt = listed.find((item) => item.cardId === rows[0]?.id)?.phoneDisputedAt;
+    expect((await app.as("POST", `/api/members/${rows[0]?.id ?? ""}/phone-dispute/clear`, { phoneDisputedAt })).statusCode).toBe(204);
+    // Found by its number again. It was stamped by number minutes ago, so this visit counts and adds no stamps.
+    expect(await sync(app, [await visit(app, { kind: "phone", phone: "+96170404505" })])).toEqual([{ status: "applied", code: "STAMP_COOLDOWN" }]);
+    expect(await stampsOf(rows[0]?.id ?? "")).toBe(6);
+    // The second signup's card was never linked to the number, so it is not found by it; a third signup disputes again.
+    expect((await signUpWith("70 404 505")).statusCode).toBe(303);
+    expect(await sync(app, [await visit(app, { kind: "phone", phone: "+96170404505" })])).toEqual([{ status: "rejected", code: "PHONE_DISPUTED" }]);
   });
 
   it("refuses unknown or forged cards, another café's cards, replaced QR codes and unknown order types", async () => {

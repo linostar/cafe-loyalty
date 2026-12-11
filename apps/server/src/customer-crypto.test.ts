@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { decryptPhone, emailLookup, encryptPhone, phoneLookup, signCardQr, verifyCardQr, type CustomerSecrets } from "./customer-crypto.js";
+import { cardEmailColumns, decryptPhone, emailLookup, encryptCardEmail, encryptPhone, phoneLookup, readCardEmail, signCardQr, verifyCardQr, type CustomerSecrets } from "./customer-crypto.js";
 
 const secrets = (): CustomerSecrets => ({
   phoneLookupPepper: randomBytes(32),
@@ -34,7 +34,15 @@ describe("phone encryption", () => {
     const altered = Buffer.from(ciphertext);
     altered[altered.length - 1] = (altered[altered.length - 1] ?? 0) ^ 1;
     expect(() => decryptPhone(s, keyId, altered)).toThrow();
-    expect(() => decryptPhone(s, "p9", ciphertext)).toThrow("No phone encryption key has id p9.");
+    expect(() => decryptPhone(s, "p9", ciphertext)).toThrow("No customer data encryption key has id p9.");
+    // Shorter than an IV and a tag: refused before any decryption, for a number and for an address alike.
+    for (const short of [Buffer.alloc(0), ciphertext.subarray(0, 27)]) {
+      expect(() => decryptPhone(s, keyId, short)).toThrow("The stored value is too short to be a ciphertext.");
+      const logged: unknown[] = [];
+      const ref = { cafeId: card.cafeId, cardId: card.cardId };
+      expect(readCardEmail(s, ref, { email: null, email_ciphertext: short, email_key_id: keyId }, { error: (fields) => logged.push(fields) })).toBeNull();
+      expect(logged).toEqual([{ ...ref, keyId }]);
+    }
   });
 });
 
@@ -69,6 +77,60 @@ describe("card QR codes", () => {
       signCardQr(secrets(), card),
     ]) {
       expect(verifyCardQr(s, forged)).toBeNull();
+    }
+  });
+});
+
+describe("card email encryption", () => {
+  const ref = { cafeId: card.cafeId, cardId: card.cardId };
+  const refuse = {
+    error: () => {
+      throw new Error("The address did not decrypt.");
+    },
+  };
+
+  it("still decrypts a phone number stored before fields were bound to their row", () => {
+    // As encryptPhone wrote it before this change: AES-256-GCM, IV, tag, ciphertext, no associated data.
+    const s = secrets();
+    const [newest] = s.phoneEncryption.keys;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", newest?.key ?? Buffer.alloc(32), iv);
+    const encrypted = Buffer.concat([cipher.update("+96170123456", "utf8"), cipher.final()]);
+    expect(decryptPhone(s, "p2", Buffer.concat([iv, cipher.getAuthTag(), encrypted]))).toBe("+96170123456");
+  });
+
+  it("gives the four columns of an address, or of none, and reads the address back from the ciphertext alone", () => {
+    const s = secrets();
+    const columns = cardEmailColumns(s, ref, "rana@example.com");
+    expect(columns).toMatchObject({ email: "rana@example.com", email_key_id: "p2" });
+    expect(columns.email_lookup?.equals(emailLookup(s, "rana@example.com"))).toBe(true);
+    expect(columns.email_ciphertext?.includes("rana")).toBe(false);
+    expect(columns.email_ciphertext?.equals(cardEmailColumns(s, ref, "rana@example.com").email_ciphertext ?? Buffer.alloc(0))).toBe(false);
+    expect(readCardEmail(s, ref, { ...columns, email: null }, refuse)).toBe("rana@example.com");
+    expect(cardEmailColumns(s, ref, null)).toEqual({ email: null, email_lookup: null, email_ciphertext: null, email_key_id: null });
+  });
+
+  it("reads the clear value of a card that has no ciphertext yet", () => {
+    expect(readCardEmail(secrets(), ref, { email: "rana@example.com", email_ciphertext: null, email_key_id: null }, refuse)).toBe("rana@example.com");
+    expect(readCardEmail(secrets(), ref, { email: null, email_ciphertext: null, email_key_id: null }, refuse)).toBeNull();
+  });
+
+  it("does not decrypt on another card, in another café, when altered or with an unknown key: no address, and a log line with ids only", () => {
+    const s = secrets();
+    const stored = { email: "decoy@example.org", ...encryptCardEmail(s, ref, "rana@example.com") };
+    const altered = Buffer.from(stored.email_ciphertext);
+    altered[altered.length - 1] = (altered[altered.length - 1] ?? 0) ^ 1;
+    const attempts: [typeof ref, typeof stored][] = [
+      [{ ...ref, cardId: "6f1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f41" }, stored],
+      [{ ...ref, cafeId: "0b9a3c4d-1e2f-4a5b-8c7d-6e5f4a3b2c1e" }, stored],
+      [ref, { ...stored, email_ciphertext: altered }],
+      [ref, { ...stored, email_key_id: "p9" }],
+    ];
+    for (const [where, what] of attempts) {
+      const logged: unknown[] = [];
+      // Never the clear value beside it either: a ciphertext that fails is no address.
+      expect(readCardEmail(s, where, what, { error: (fields, message) => logged.push([fields, message]) })).toBeNull();
+      expect(logged).toEqual([[{ cafeId: where.cafeId, cardId: where.cardId, keyId: what.email_key_id }, "card email could not be decrypted"]]);
     }
   });
 });

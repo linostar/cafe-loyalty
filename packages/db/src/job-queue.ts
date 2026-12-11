@@ -32,10 +32,20 @@ const PASS_UPDATE_QUEUE: Omit<Queue, "name"> = {
   expireInSeconds: 120,
 };
 
+/**
+ * Fans each café's due owner messages out to the cards opted in to offers (apps/worker/src/messages.ts). The server
+ * sends a job when the owner sends a message (`{ cafeId }`: the job sends that café's due messages only), and the
+ * worker's schedule sends one every 5 minutes (no data: it sends every café's), the net for a message whose job was lost.
+ */
+export const MESSAGES_QUEUE = "send-cafe-messages";
+
 /** The queues the server sends to, created by whichever of the server and the worker starts first. */
 const SHARED_QUEUES: Readonly<Record<string, Omit<Queue, "name">>> = {
   [APPLE_PASS_UPDATE_QUEUE]: PASS_UPDATE_QUEUE,
   [GOOGLE_PASS_UPDATE_QUEUE]: PASS_UPDATE_QUEUE,
+  // pg-boss's defaults (the standard policy), as the worker created it before the server sent to it: a queue's policy
+  // cannot change once created, and staging has it so.
+  [MESSAGES_QUEUE]: {},
 };
 
 export interface JobQueueOptions {
@@ -44,6 +54,11 @@ export interface JobQueueOptions {
   maxConnections: number;
   /** The server only sends jobs: no maintenance, no schedules (the worker runs those). */
   sendOnly?: boolean;
+  /**
+   * false: this instance fires no schedule (pg-boss's timekeeper stays off: no cron reading, no forwarding of scheduled
+   * runs), though schedule() still stores one. For tests that queue a scheduled job by hand.
+   */
+  schedule?: false;
 }
 
 /**
@@ -62,7 +77,7 @@ export function createJobQueue(connectionString: string, logger: Pick<Logger, "e
     reindex: false,
     persistQueueStats: false,
     persistWarnings: false,
-    ...(options.sendOnly === true ? { supervise: false, schedule: false } : {}),
+    ...(options.sendOnly === true ? { supervise: false, schedule: false } : options.schedule === false ? { schedule: false } : {}),
     // Like the app's pool (database.ts): no statement, and no transaction left open, runs unbounded.
     options: `-c statement_timeout=${String(JOB_STATEMENT_TIMEOUT_MS)} -c idle_in_transaction_session_timeout=${String(3 * JOB_STATEMENT_TIMEOUT_MS)}`,
   });
@@ -96,7 +111,7 @@ export function sendInTransaction(boss: PgBoss, trx: Transaction<Database>, name
 /**
  * Queues an update of each of these cards' wallet passes that this transaction marked changed (AC 12, 13), inside the
  * transaction (withCafe for their café), so a change that rolls back sends nothing. The database marks the passes
- * (triggers on cards, campaigns and campaign_announcements, migrations 0008, 0009 and 0013); at most one job waits per
+ * (triggers on cards, campaigns, campaign_announcements and card_messages, migrations 0008, 0009, 0013 and 0046); at most one job waits per
  * pass (its id is the singletonKey). Narrowed by card, so it reads only these cards' passes.
  */
 export async function queueChangedPasses(boss: PgBoss, trx: Transaction<Database>, cafeId: string, cardIds: readonly string[]): Promise<void> {

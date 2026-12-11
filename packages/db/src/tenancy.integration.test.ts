@@ -67,7 +67,7 @@ const idOf = (kind: string, cafeId: string): string => {
 const PUBLIC_KEY = JSON.stringify({ kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43) });
 
 /** Tables without a café of their own (TENANT_KEY null), tested in customers.integration.test.ts and operators.integration.test.ts. */
-type GlobalTable = "customers" | "customer_recovery_tokens" | "operators" | "operator_sessions";
+type GlobalTable = "customers" | "customer_recovery_tokens" | "operators" | "operator_sessions" | "operator_events";
 
 /** Inserts one row of each café table for a café, in this order. Every café table needs an entry (checked below). */
 const FIXTURES: Readonly<Record<Exclude<TableName, "cafes" | GlobalTable>, (trx: Transaction<Database>, cafeId: string) => Promise<unknown>>> = {
@@ -251,6 +251,13 @@ const FIXTURES: Readonly<Record<Exclude<TableName, "cafes" | GlobalTable>, (trx:
       .execute(),
   campaign_announcements: (trx, cafeId) =>
     trx.insertInto("campaign_announcements").values({ cafe_id: cafeId, campaign_id: idOf("campaign", cafeId), card_id: idOf("card", cafeId) }).execute(),
+  cafe_messages: (trx, cafeId) =>
+    trx
+      .insertInto("cafe_messages")
+      .values({ id: idOf("cafeMessage", cafeId), cafe_id: cafeId, body: "Fake message for the tenancy test.", created_by: ownerIdOf(cafeId), send_day: "2026-12-10" })
+      .execute(),
+  card_messages: (trx, cafeId) =>
+    trx.insertInto("card_messages").values({ cafe_id: cafeId, message_id: idOf("cafeMessage", cafeId), card_id: idOf("card", cafeId), notify: true }).execute(),
   feedback_requests: (trx, cafeId) =>
     trx
       .insertInto("feedback_requests")

@@ -1,16 +1,17 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
-import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName } from "@cafe-loyalty/shared";
+import { EMAIL_UNDO_PATH, FEEDBACK_PATH, GOOGLE_PASS_LAYOUT_VERSION, GOOGLE_PASS_UPDATE_QUEUE, cafeLogoPath, feedbackUrl, loadAppleLogo, loadCafeBranding, loadCardMessage, loadCardOffer, loadFeedbackRequest, loadStampMask, offerText, stampMaskPath as stampMaskPathOf, signEmailUndoToken, signFeedbackToken, verifyEmailUndoToken, verifyFeedbackToken, setLookup, useCafe, withCafe, withLookup, type Database, type GoogleWalletConfig, type PgBoss } from "@cafe-loyalty/db";
+import { arabicOr, DEFAULT_COUNTRY_CODE, PICTURE_STAMP_SHAPE, isSilhouetteShape, joinCodeSchema, linkTokenSchema, normalizePhoneInput, ownerEmailSchema, parseCountryCode, parseHolderName, singleLine } from "@cafe-loyalty/shared";
 import { ICON_PNG_PATH, LOGO_SVG_PATH } from "@cafe-loyalty/ui";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { renderSVG } from "uqr";
 import { APPLE_PASS_LAYOUT_VERSION, applePassToken, buildApplePass, type ApplePassConfig } from "./apple-pass.js";
 import type { BackgroundTasks } from "./background.js";
+import { deleteCard } from "./card-deletion.js";
 import { hashToken, newToken } from "./credentials.js";
-import { emailLookup, encryptPhone, phoneLookup, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
-import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, cardStyle, count, customerCsp, pickLang, t, type Lang, type MessageKey } from "./customer-html.js";
+import { cardEmailColumns, emailLookup, encryptPhone, phoneLookup, readCardEmail, signCardQr, type CustomerSecrets } from "./customer-crypto.js";
+import { CUSTOMER_CSP, FONT_FILES, FONT_PATH, ICON_PATH, LOGO_PATH, PRIVACY_NOTICE_VERSION, cardStyle, count, customerCsp, pickLang, shownNoticeVersion, t, type Lang, type MessageKey } from "./customer-html.js";
 import { cardSettingsView, cardView, deletedView, errorView, feedbackView, joinView, recoverView, restoreView, restoredView, undoEmailView, type FeedbackView, type JoinView, type NextStep, type SettingsSection } from "./customer-views.js";
 import { audit, now, secondsFromNow } from "./db-helpers.js";
 import { GOOGLE_LOGO_PNG, GOOGLE_WALLET_BADGES, googleSaveUrl } from "./google-pass.js";
@@ -35,6 +36,8 @@ export const RECOVERY_TOKEN_TTL_SECONDS = 30 * MINUTE;
 export const MIN_SIGNUP_MS = 400;
 /** Card deletion likewise takes at least this long, so linked and unlinked cards cannot be told apart by it. */
 export const MIN_DELETE_MS = 300;
+/** SQLSTATE of a foreign key refusing an insert whose referenced row is gone. */
+const FOREIGN_KEY_VIOLATION = "23503";
 
 async function atLeast(started: number, ms: number): Promise<void> {
   const remaining = ms - (Date.now() - started);
@@ -45,8 +48,6 @@ async function atLeast(started: number, ms: number): Promise<void> {
 
 /** A 256-bit secret in base64url, as card, recovery and form tokens are. */
 const isToken = (value: string): boolean => linkTokenSchema.safeParse(value).success;
-/** SQLSTATE of an ON DELETE RESTRICT foreign key refusing a delete. */
-const RESTRICT_VIOLATION = "23001";
 
 export interface CustomerPagesOptions {
   db: Kysely<Database>;
@@ -151,7 +152,9 @@ export function recoveryEmail(to: string, link: string): EmailMessage {
 }
 
 /** Sent to a card's old recovery email when it is changed or removed, with the undo link; never names the new address. */
-export function emailChangedNotice(to: string, cafeName: string, link: string): EmailMessage {
+export function emailChangedNotice(to: string, storedCafeName: string, link: string): EmailMessage {
+  // A name saved before names were kept on one line can still hold a line break, which would start a line of its own here.
+  const cafeName = singleLine(storedCafeName);
   return {
     to,
     subject: "Your loyalty card's recovery email was changed / تم تغيير بريد استعادة بطاقة الولاء",
@@ -169,33 +172,6 @@ export function emailChangedNotice(to: string, cafeName: string, link: string): 
 
 /** A stored email as the settings page shows it: the local part's first character, then the domain ("r•••@example.com"). */
 export const maskEmail = (email: string): string => `${email.slice(0, 1)}•••${email.slice(email.lastIndexOf("@"))}`;
-
-/**
- * Deletes a card, with its Apple and Google passes, the Apple registrations, and its feedback requests and messages
- * (foreign key cascades), and, if that was its customer's last card anywhere, the customer (the phone number) too
- * (AC 9).
- * The customer's ON DELETE RESTRICT foreign key decides "anywhere", since this café's view cannot see other cafés'
- * cards; its refusal (restrict_violation, 23001) is rolled back to a savepoint and leaves the customer for those cards.
- */
-async function deleteCard(trx: Transaction<Database>, card: { id: string; cafe_id: string; customer_id: string | null }): Promise<void> {
-  await audit(trx, { cafeId: card.cafe_id, actorType: "system", actorId: null, action: "card.deleted", entityType: "card", entityId: card.id, changes: { source: "customer" } });
-  await trx.deleteFrom("cards").where("id", "=", card.id).execute();
-  if (card.customer_id === null) {
-    return;
-  }
-  await setLookup(trx, { customerId: card.customer_id });
-  await sql`SAVEPOINT delete_customer`.execute(trx);
-  try {
-    await trx.deleteFrom("customers").where("id", "=", card.customer_id).execute();
-    await sql`RELEASE SAVEPOINT delete_customer`.execute(trx);
-  } catch (error) {
-    if ((error as { code?: unknown }).code !== RESTRICT_VIOLATION) {
-      throw error;
-    }
-    await sql`ROLLBACK TO SAVEPOINT delete_customer`.execute(trx);
-    await sql`RELEASE SAVEPOINT delete_customer`.execute(trx);
-  }
-}
 
 /**
  * The customer-facing pages, server-rendered in Arabic and English without any script: café signup from its counter
@@ -265,13 +241,15 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       return undefined;
     }
     const secretHash = hashToken(secret);
-    return withLookup(db, { secretHash }, (trx) =>
+    const card = await withLookup(db, { secretHash }, (trx) =>
       trx
         .selectFrom("cards")
-        .select(["id", "cafe_id", "customer_id", "epoch", "stamps", "email", "offers_opt_in_at", "holder_name"])
+        .select(["id", "cafe_id", "epoch", "stamps", "email", "email_ciphertext", "email_key_id", "offers_opt_in_at", "holder_name"])
         .where("web_secret_hash", "=", secretHash)
         .executeTakeFirst(),
     );
+    // `email` is the address as stored encrypted (the clear column only for a card not yet encrypted, migration 0044).
+    return card === undefined ? undefined : { ...card, email: readCardEmail(secrets, { cafeId: card.cafe_id, cardId: card.id }, card, app.log) };
   }
 
   async function cardOrGone(secret: string) {
@@ -331,6 +309,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
     const lang = langOf(request);
     if (error instanceof PageError) {
+      // The message key and the route's pattern only: the address carries the card's secret or a token.
+      request.log.info({ status: error.status, key: error.key, method: request.method, route: request.routeOptions.url }, "customer page request refused");
       if (error.status === 429) {
         void reply.header("retry-after", String((Number(error.values.minutes) || 1) * 60));
       }
@@ -348,7 +328,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** The customer pages' fonts (named in their stylesheet) and logo (their favicon and footer): public, no secrets. */
-  app.get(`${FONT_PATH}:file`, async (request, reply) => {
+  app.get(`${FONT_PATH}:file`, { config: { protectedBy: "public" } }, async (request, reply) => {
     const { file } = request.params as { file: string };
     const bytes = FONT_BYTES.get(file);
     if (bytes === undefined) {
@@ -361,28 +341,28 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       .send(bytes);
   });
 
-  app.get(LOGO_PATH, async (_request, reply) => reply.code(200).header("content-type", "image/svg+xml").header("cache-control", ASSET_CACHE).send(LOGO_SVG));
+  app.get(LOGO_PATH, { config: { protectedBy: "public" } }, async (_request, reply) => reply.code(200).header("content-type", "image/svg+xml").header("cache-control", ASSET_CACHE).send(LOGO_SVG));
   /** The home-screen icon (the pages' apple-touch-icon): iOS takes no SVG there. */
-  app.get(ICON_PATH, async (_request, reply) => reply.code(200).header("content-type", "image/png").header("cache-control", ASSET_CACHE).send(ICON_PNG));
+  app.get(ICON_PATH, { config: { protectedBy: "public" } }, async (_request, reply) => reply.code(200).header("content-type", "image/png").header("cache-control", ASSET_CACHE).send(ICON_PNG));
 
   /**
    * The "Card deleted" page again, for its language switch: deleting answers its form directly, and this page says only
    * what that answer said, about no card in particular.
    */
-  app.get("/deleted", async (request, reply) => {
+  app.get("/deleted", { config: { protectedBy: "public" } }, async (request, reply) => {
     const lang = langOf(request);
     return sendPage(reply, 200, deletedView(lang, otherLang("/deleted", lang)));
   });
 
   // Bare or truncated paths get a page in the visitor's language rather than the API's JSON 404.
   for (const bare of ["/join", "/c", "/r", "/u"]) {
-    app.get(bare, () => {
+    app.get(bare, { config: { protectedBy: "public" } }, () => {
       throw new PageError(404, "notFound");
     });
   }
 
   /** The café's signup page, opened from its counter QR (AC 4). */
-  app.get("/join/:code", async (request, reply) => {
+  app.get("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
     const { code } = request.params as { code: string };
     const lang = langOf(request);
     const cafe = await cafeByJoinCode(code);
@@ -395,11 +375,11 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
 
   /**
    * Signup (AC 4, 5). A new number gets a card linked to it; a number already known gets a card linked to it at a
-   * café where it has none, and an unlinked card (which works by QR, never by phone number) where it already has
-   * one. Either way the reply is the same redirect to a fresh card, after the same minimum time, and never shows an
-   * existing card.
+   * café where it has none, and an unlinked card (which works by QR, never by phone number, until the number's card
+   * is deleted and it takes the number, card-deletion.ts) where it already has one. Either way the reply is the same
+   * redirect to a fresh card, after the same minimum time, and never shows an existing card.
    */
-  app.post("/join/:code", async (request, reply) => {
+  app.post("/join/:code", { config: { protectedBy: "public" } }, async (request, reply) => {
     const started = Date.now();
     const { code } = request.params as { code: string };
     const lang = langOf(request);
@@ -425,7 +405,10 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       ...(form.privacy === "yes" ? {} : { privacy: t(lang, "privacyRequired") }),
     };
     if (holderName === null || phone === null || form.privacy !== "yes" || (parsedEmail !== null && !parsedEmail.success)) {
-      return sendPage(reply, 400, joinPage(lang, `/join/${code}`, cafe.name, await programOf(cafe.id), form, errors));
+      // The form comes back with the current notice (and its version in the notice field). A tick given under an older
+      // notice is not consent to this one: it is cleared, so the holder accepts what they now read before sending again.
+      const kept = shownNoticeVersion(form.notice) === PRIVACY_NOTICE_VERSION ? form : { ...form, privacy: undefined };
+      return sendPage(reply, 400, joinPage(lang, `/join/${code}`, cafe.name, await programOf(cafe.id), kept, errors));
     }
     // Keyed by the café found, not the code sent, so random codes cannot fill the limiter and crowd a café out.
     enforce(limits.signupPerCafe, cafe.id);
@@ -446,47 +429,99 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         return;
       }
       await setLookup(trx, { secretHash: lookup });
-      const inserted = await trx
-        .insertInto("customers")
-        .values({ phone_lookup: lookup, phone_ciphertext: encrypted.ciphertext, phone_key_id: encrypted.keyId })
-        .onConflict((conflict) => conflict.column("phone_lookup").doNothing())
-        .returning("id")
-        .executeTakeFirst();
-      const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
       // Consent times from the database clock, like every other time. Offers only when the box was ticked (AC 4); the
-      // card's settings page turns them on and off later. The email is stored as the settings page stores it.
+      // card's settings page turns them on and off later. The email is stored as the settings page stores it. The id is
+      // made here, not by the database: the address is encrypted for this card of this café (customer-crypto.ts).
+      const cardId = randomUUID();
       const card = {
+        id: cardId,
         cafe_id: cafe.id,
         web_secret_hash: webSecretHash,
         privacy_accepted_at: now(),
         offers_opt_in_at: offers ? now() : null,
-        email,
-        email_lookup: email === null ? null : emailLookup(secrets, email),
+        ...cardEmailColumns(secrets, { cafeId: cafe.id, cardId }, email),
         holder_name: holderName,
+        // The notice this form showed (not the current one: a page opened before a deploy shows the older notice), so the
+        // Members page knows what the holder agreed the café sees.
+        privacy_notice_version: shownNoticeVersion(form.notice),
       };
-      // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently.
-      const linked = await trx
-        .insertInto("cards")
-        .values({ ...card, customer_id: customer.id })
-        .onConflict((conflict) => conflict.doNothing())
-        .returning("id")
-        .executeTakeFirst();
-      const created =
-        linked ?? (await trx.insertInto("cards").values({ ...card, customer_id: null }).onConflict((conflict) => conflict.doNothing()).returning("id").executeTakeFirst());
-      if (created === undefined) {
-        // The same form, sent at the same moment, created the card first.
+      // At most two runs of the steps below. The second only follows a run that found the number's card deleted by
+      // another request while it waited for that card (the dispute step, or the linked insert whose foreign key finds
+      // the number deleted with it): the deletion has committed by then, and the second run sees what it left (the
+      // number free here, or its waiting card now the number's, or the number deleted and made again).
+      for (let run = 1; run <= 2; run += 1) {
+        const inserted = await trx
+          .insertInto("customers")
+          .values({ phone_lookup: lookup, phone_ciphertext: encrypted.ciphertext, phone_key_id: encrypted.keyId })
+          .onConflict((conflict) => conflict.column("phone_lookup").doNothing())
+          .returning("id")
+          .executeTakeFirst();
+        const customer = inserted ?? (await trx.selectFrom("customers").select("id").where("phone_lookup", "=", lookup).executeTakeFirstOrThrow());
+        // DO NOTHING on any conflict: this café's linked card for the number, or the same form sent concurrently. In a
+        // savepoint: the insert can wait for a deletion of the number's card, which, when no card or claim is left,
+        // deletes the number too, and the insert then fails on its foreign key (23503). The first run rolls that back
+        // and runs again, which makes the number again; any other error, and that one in the second run, is thrown.
+        let created: { id: string } | undefined;
+        await sql`SAVEPOINT signup_link`.execute(trx);
+        try {
+          created = await trx
+            .insertInto("cards")
+            .values({ ...card, customer_id: customer.id })
+            .onConflict((conflict) => conflict.doNothing())
+            .returning("id")
+            .executeTakeFirst();
+          await sql`RELEASE SAVEPOINT signup_link`.execute(trx);
+        } catch (error) {
+          if (run === 2 || (error as { code?: unknown }).code !== FOREIGN_KEY_VIOLATION) {
+            throw error;
+          }
+          await sql`ROLLBACK TO SAVEPOINT signup_link`.execute(trx);
+          await sql`RELEASE SAVEPOINT signup_link`.execute(trx);
+          continue;
+        }
+        if (created === undefined) {
+          if ((await trx.selectFrom("cards").select("id").where("web_secret_hash", "=", webSecretHash).executeTakeFirst()) !== undefined) {
+            // The same form, sent at the same moment, created the card first.
+            return;
+          }
+          // The number already has a card here, so one of the two may not be the number's owner: that card is not
+          // stamped by number (PHONE_DISPUTED), only by its QR, until the café's owner confirms the number is its holder's
+          // (members-routes.ts). The minimum signup time hides this extra step (AC 5). This runs before the card below is
+          // inserted, whose foreign key locks the customer: this holds the number's card first, and a deletion of that
+          // card (card-deletion.ts) then either waits for this request and finds the new card waiting, or has committed
+          // already, which shows as no card marked: the run is repeated against what the deletion left. In the other
+          // order the two would wait for each other.
+          const disputed = await trx
+            .updateTable("cards")
+            .set({ phone_disputed_at: sql<Date>`coalesce(phone_disputed_at, ${now()})` })
+            .where("customer_id", "=", customer.id)
+            .returning("id")
+            .execute();
+          if (disputed.length === 0) {
+            if (run === 1) {
+              continue;
+            }
+            // The number's card deleted again during the second run (twice in the milliseconds of one signup): a claim
+            // stored now would wait beside a number's card nobody marked, so the owner would never be asked to confirm.
+            // The signup fails instead and stores nothing; the customer sends the form again.
+            throw new Error("signup found the number's card deleted twice");
+          }
+          // This card has no number, and remembers which it asked for (the claim): when the number's card is deleted,
+          // the oldest waiting card takes the number (card-deletion.ts).
+          created = await trx
+            .insertInto("cards")
+            .values({ ...card, customer_id: null, claimed_customer_id: customer.id })
+            .onConflict((conflict) => conflict.doNothing())
+            .returning("id")
+            .executeTakeFirst();
+          if (created === undefined) {
+            // The same form, sent at the same moment, created the card first.
+            return;
+          }
+        }
+        await audit(trx, { cafeId: cafe.id, actorType: "system", actorId: null, action: "card.created", entityType: "card", entityId: created.id, changes: { source: "customer", offers: offers ? "opted_in" : "not_opted_in" } });
         return;
       }
-      if (linked === undefined) {
-        // The number already has a card here, so one of the two may not be the number's owner: that card is never
-        // stamped by number again (PHONE_DISPUTED), only by its QR. The minimum signup time hides this extra step (AC 5).
-        await trx
-          .updateTable("cards")
-          .set({ phone_disputed_at: sql<Date>`coalesce(phone_disputed_at, ${now()})` })
-          .where("customer_id", "=", customer.id)
-          .execute();
-      }
-      await audit(trx, { cafeId: cafe.id, actorType: "system", actorId: null, action: "card.created", entityType: "card", entityId: created.id, changes: { source: "customer", offers: offers ? "opted_in" : "not_opted_in" } });
     });
     request.log.info({ cafeId: cafe.id }, "customer card created");
     await atLeast(started, MIN_SIGNUP_MS);
@@ -494,7 +529,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** The web card (AC 7, 10): the signed QR, the stamps, and a link to the card's own settings. */
-  app.get("/c/:secret", async (request, reply) => {
+  app.get("/c/:secret", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -510,7 +545,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * The card's settings (AC 8, 9): recovery email, offers and deletion, whose forms post to the card's paths below and
    * come back here. Reached by the card's own secret, like the card and those forms.
    */
-  app.get("/c/:secret/settings", async (request, reply) => {
+  app.get("/c/:secret/settings", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -588,7 +623,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * The card as an Apple Wallet pass (AC 10), for this epoch of the card: the first download records the pass, and
    * later ones give the same pass (same serial number and token) with the current stamps.
    */
-  app.get("/c/:secret/apple-pass", async (request, reply) => {
+  app.get("/c/:secret/apple-pass", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { apple } = options;
     if (apple === undefined) {
       throw new PageError(404, "notFound");
@@ -615,6 +650,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
         stampMask: isSilhouetteShape(cafe.stampShape) ? await loadStampMask(trx, card.cafe_id, cafe.stampShape) : undefined,
         program: await trx.selectFrom("loyalty_programs").select(["stamps_required", "reward_name_ar", "reward_name_en"]).executeTakeFirst(),
         offers: await loadCardOffer(trx, card.id),
+        message: await loadCardMessage(trx, card.id),
         feedback: await loadFeedbackRequest(trx, card.id),
       };
     });
@@ -634,6 +670,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
           : { stampsRequired: found.program.stamps_required, rewardNameAr: arabicOr(found.program.reward_name_ar, found.program.reward_name_en), rewardNameEn: found.program.reward_name_en },
       qr: signCardQr(secrets, { cardId: card.id, cafeId: card.cafe_id, epoch: card.epoch }),
       offers: found.offers,
+      message: found.message,
       feedbackUrl: found.feedback === undefined ? undefined : feedbackUrl(options.publicUrl, secrets, found.feedback),
       reviewUrl: found.cafe.reviewUrl,
     });
@@ -646,7 +683,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * write, so the worker keeps the object current whether or not the customer saves it first (AC 12), then sends the
    * browser to Google's save page.
    */
-  app.get("/c/:secret/google-pass", async (request, reply) => {
+  app.get("/c/:secret/google-pass", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { google } = options;
     if (google === undefined) {
       throw new PageError(404, "notFound");
@@ -683,6 +720,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       qr: signCardQr(secrets, { cardId: card.id, cafeId: card.cafe_id, epoch: card.epoch }),
       // Texts are left out of the link (googleSaveUrl); the write queued above adds the offer and the feedback link.
       offer: undefined,
+      message: undefined,
       feedbackUrl: undefined,
       look: found.cafe,
     });
@@ -691,7 +729,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   // Cafés' own logos, by hash (the Google class and the web card show them).
-  registerLogoFiles(app, db, { immutable: true });
+  registerLogoFiles(app, db, { config: { protectedBy: "public" }, immutable: true });
 
   /**
    * A picture of a card's stamps, Google's hero image on the pass (stampPicturePath): public, built only from what the
@@ -749,12 +787,12 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     }
     return reply.code(200).header("content-type", "image/png").header("cache-control", "public, max-age=31536000, immutable").send(png);
   };
-  app.get("/stamps/v3/:file", stampPictureRoute(3));
-  app.get("/stamps/v2/:file", stampPictureRoute(2));
-  app.get("/stamps/:file", stampPictureRoute(1));
+  app.get("/stamps/v3/:file", { config: { protectedBy: "public" } }, stampPictureRoute(3));
+  app.get("/stamps/v2/:file", { config: { protectedBy: "public" } }, stampPictureRoute(2));
+  app.get("/stamps/:file", { config: { protectedBy: "public" } }, stampPictureRoute(1));
 
   /** The Google class logo, fetched by Google (public, no secrets). */
-  app.get("/wallet/logo.png", async (_request, reply) => {
+  app.get("/wallet/logo.png", { config: { protectedBy: "public" } }, async (_request, reply) => {
     if (options.google === undefined) {
       throw new PageError(404, "notFound");
     }
@@ -762,7 +800,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Sets or removes the card's recovery email (AC 8). */
-  app.post("/c/:secret/email", async (request, reply) => {
+  app.post("/c/:secret/email", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -780,7 +818,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       // Still this link's card once locked: an undo or a restore committed while this waited re-keyed it.
       const old = await trx
         .selectFrom("cards")
-        .select(["email", "email_lookup"])
+        .select(["email", "email_lookup", "email_ciphertext", "email_key_id"])
         .where("id", "=", card.id)
         .where("web_secret_hash", "=", hashToken(secret))
         .forUpdate()
@@ -788,21 +826,25 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       if (old === undefined) {
         throw new PageError(404, "cardGone");
       }
-      const lookup = email === null ? null : emailLookup(secrets, email);
+      const ref = { cafeId: card.cafe_id, cardId: card.id };
+      const columns = cardEmailColumns(secrets, ref, email);
+      const lookup = columns.email_lookup;
       const changed = old.email_lookup === null ? lookup !== null : lookup?.equals(old.email_lookup) !== true;
       // A real change counts, so the undo link sent for it is ordered after every earlier one (email-undo.ts).
       const { email_change_seq: seq } = await trx
         .updateTable("cards")
-        .set({ email, email_lookup: lookup, ...(changed ? { email_change_seq: sql<number>`email_change_seq + 1` } : {}) })
+        .set({ ...columns, ...(changed ? { email_change_seq: sql<number>`email_change_seq + 1` } : {}) })
         .where("id", "=", card.id)
         .returning("email_change_seq")
         .executeTakeFirstOrThrow();
       await audit(trx, { cafeId: card.cafe_id, actorType: "system", actorId: null, action: email === null ? "card.email_removed" : "card.email_set", entityType: "card", entityId: card.id, changes: { source: "customer" } });
-      if (old.email === null || old.email_lookup === null || !changed) {
+      // The address it replaced, to tell: null also when it cannot be decrypted (logged), and then nobody is told.
+      const oldEmail = readCardEmail(secrets, ref, old, request.log);
+      if (oldEmail === null || old.email_lookup === null || !changed) {
         return undefined;
       }
       const cafe = await trx.selectFrom("cafes").select("name").where("id", "=", card.cafe_id).executeTakeFirstOrThrow();
-      return { email: old.email, lookup: old.email_lookup, cafeName: cafe.name, seq };
+      return { email: oldEmail, lookup: old.email_lookup, cafeName: cafe.name, seq };
     });
     request.log.info({ cafeId: card.cafe_id }, "card recovery email changed");
     if (replaced !== undefined && limits.noticesPerCardEmail.hit(`${card.id}:${replaced.lookup.toString("base64url")}`) > 0) {
@@ -826,7 +868,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Opts in to or out of offers, recording when (AC 4), and updates the card's passes. */
-  app.post("/c/:secret/offers", async (request, reply) => {
+  app.post("/c/:secret/offers", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
     const card = await cardOrGone(secret);
@@ -900,7 +942,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return feedbackView(lang, { path, cafeName: found.cafe.name, reviewUrl: found.cafe.google_review_url, state, message, error, otherLangHref: otherLang(path, lang) });
   };
 
-  app.get(`${FEEDBACK_PATH}:token`, async (request, reply) => {
+  app.get(`${FEEDBACK_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     const found = await feedbackRequest(token);
@@ -912,7 +954,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   });
 
   /** Sends the customer's private message to the café's inbox, once per request (AC 37). */
-  app.post(`${FEEDBACK_PATH}:token`, async (request, reply) => {
+  app.post(`${FEEDBACK_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.feedbackPerIp, clientKey(request.ip));
@@ -950,8 +992,8 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return reply.code(303).header("location", `${FEEDBACK_PATH}${token}?lang=${lang}&sent=1`).send();
   });
 
-  /** Deletes the card, and the phone number with it if no café has another card for it (AC 9). */
-  app.post("/c/:secret/delete", async (request, reply) => {
+  /** Deletes the card, and the phone number with it if no café has another card or claim for it (AC 9). */
+  app.post("/c/:secret/delete", { config: { protectedBy: "card-secret" } }, async (request, reply) => {
     const started = Date.now();
     const { secret } = request.params as { secret: string };
     const lang = langOf(request);
@@ -969,7 +1011,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
     return recoverView(lang, sent, error, otherLang("/recover", lang), email);
   }
 
-  app.get("/recover", async (request, reply) => sendPage(reply, 200, recoverPage(langOf(request), false)));
+  app.get("/recover", { config: { protectedBy: "public" } }, async (request, reply) => sendPage(reply, 200, recoverPage(langOf(request), false)));
 
   async function sendRecovery(email: string, log: FastifyBaseLogger): Promise<void> {
     const lookup = emailLookup(secrets, email);
@@ -1006,7 +1048,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * Starts a recovery. The reply is the same whether or not a card uses the email, and it is sent before any lookup
    * (AC 8, like AC 16 for owners); the lookup and the email run afterwards.
    */
-  app.post("/recover", async (request, reply) => {
+  app.post("/recover", { config: { protectedBy: "public" } }, async (request, reply) => {
     const lang = langOf(request);
     enforce(limits.recoverPerIp, clientKey(request.ip));
     const typed = formOf(request).email ?? "";
@@ -1037,7 +1079,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   }
 
   /** The recovery link opens a page with buttons, so a mail scanner fetching the link cannot use it up. */
-  app.get("/r/:token", async (request, reply) => {
+  app.get("/r/:token", { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     if (!(await liveRecovery(token))) {
@@ -1054,7 +1096,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * passes and registrations, and any phone number left without a card (AC 9). All in one transaction across the
    * customer's cafés.
    */
-  app.post("/r/:token", async (request, reply) => {
+  app.post("/r/:token", { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.restorePerIp, clientKey(request.ip));
@@ -1086,7 +1128,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
           throw new PageError(410, "linkExpired");
         }
         await setLookup(trx, { secretHash: used.email_lookup });
-        const cards = await trx.selectFrom("cards").select(["id", "cafe_id", "customer_id"]).where("email_lookup", "=", used.email_lookup).execute();
+        const cards = await trx.selectFrom("cards").select(["id", "cafe_id"]).where("email_lookup", "=", used.email_lookup).execute();
         if (cards.length === 0) {
           // The email was removed or its cards deleted since the link was sent; rolling back keeps nothing used.
           throw new PageError(410, "linkExpired");
@@ -1169,7 +1211,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
   }
 
   /** Asks for the old address, so a mail scanner fetching the link cannot use it. */
-  app.get(`${EMAIL_UNDO_PATH}:token`, async (request, reply) => {
+  app.get(`${EMAIL_UNDO_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     await undoToken(token);
@@ -1181,7 +1223,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
    * Puts the card's old recovery email back, given that address, unless the card already uses it: like a restore, a
    * new epoch and web link, so whoever changed the email (and any recovery they ran with it) loses the card.
    */
-  app.post(`${EMAIL_UNDO_PATH}:token`, async (request, reply) => {
+  app.post(`${EMAIL_UNDO_PATH}:token`, { config: { protectedBy: "link-token" } }, async (request, reply) => {
     const { token } = request.params as { token: string };
     const lang = langOf(request);
     enforce(limits.emailUndoPerIp, clientKey(request.ip));
@@ -1209,8 +1251,7 @@ export function customerPages(app: FastifyInstance, options: CustomerPagesOption
       await trx
         .updateTable("cards")
         .set({
-          email: parsed.data,
-          email_lookup: lookup,
+          ...cardEmailColumns(secrets, { cafeId: ids.cafeId, cardId: ids.cardId }, parsed.data),
           epoch: sql<number>`epoch + 1`,
           web_secret_hash: hashToken(secret),
           email_change_seq: seq,

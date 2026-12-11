@@ -1,6 +1,6 @@
 import { stampsText } from "@cafe-loyalty/db";
 import { DEFAULT_COUNTRY_CODE, MAX_HOLDER_NAME, PICTURE_STAMP_SHAPE, isSilhouetteShape, stampGrid, type CardColors, type StampShape } from "@cafe-loyalty/shared";
-import { SafeHtml, cardStyle, count, html, page, t, type Lang } from "./customer-html.js";
+import { PRIVACY_NOTICE_VERSION, SafeHtml, cardStyle, count, html, page, t, type Lang } from "./customer-html.js";
 import { emptyPictureSlotSvg, stampSlotSvg } from "./stamp-picture.js";
 
 /**
@@ -55,6 +55,7 @@ ${program === undefined ? null : html`<p>${t(lang, "programSummary", { stamps: c
 <form method="post" action="${view.path}" novalidate class="card join-form">
 <input type="hidden" name="lang" value="${lang}">
 <input type="hidden" name="form" value="${view.formToken}">
+<input type="hidden" name="notice" value="${String(PRIVACY_NOTICE_VERSION)}">
 <label for="name">${t(lang, "nameLabel")}</label>
 <input id="name" name="name" type="text" autocomplete="name" required maxlength="${String(MAX_HOLDER_NAME)}" value="${values.name ?? ""}"${hintAndError("name", errors.name)}${errors.name === undefined ? "" : html` aria-invalid="true"`}>
 <p id="name-hint" class="hint">${t(lang, "nameHint")}</p>
@@ -142,7 +143,11 @@ function stampGridHtml(lang: Lang, shape: StampShape, logoMask: boolean, stamps:
 const chevron = (direction: "forward" | "back"): SafeHtml =>
   html`<svg class="chevron" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="${direction === "forward" ? "M8 5l5 5-5 5" : "M12 5l-5 5 5 5"}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-/** The web card (AC 7, 10): the card itself with its stamps and QR, the latest visit's feedback link, then a way to the card's settings. */
+/**
+ * The web card (AC 7, 10): first the wallet button and its hint, when one is offered (`wallet`), so a customer who has just
+ * signed up sees it without scrolling past the QR; then the card itself with its stamps and QR, the latest visit's
+ * feedback link, then a way to the card's settings.
+ */
 export function cardView(lang: Lang, view: CardView): string {
   const { program, stamps } = view;
   const left = program === undefined ? 0 : program.stampsRequired - stamps;
@@ -150,7 +155,13 @@ export function cardView(lang: Lang, view: CardView): string {
   return page(
     lang,
     t(lang, "cardTitle", { cafe: view.cafeName }),
-    html`<article class="loyalty-card" aria-labelledby="card-title">
+    html`${view.wallet === null
+  ? null
+  : view.wallet.kind === "apple"
+    ? html`<p class="wallet-row"><a class="wallet" href="${view.wallet.href}">${t(lang, "addToAppleWallet")}</a></p>`
+    : html`<p class="wallet-row"><a class="google-wallet" href="${view.wallet.href}"><img src="${view.wallet.badge}" alt="${t(lang, "addToGoogleWallet")}" width="199" height="55"></a></p>`}
+${view.wallet === null ? null : html`<p class="aside">${t(lang, "walletHint")}</p>`}
+<article class="loyalty-card" aria-labelledby="card-title">
 <div class="card-face">
 ${view.logoPath === null ? null : html`<img class="card-logo" src="${view.logoPath}" alt="" width="56" height="56">`}
 <p class="kicker">${t(lang, "siteTitle")}</p>
@@ -175,12 +186,6 @@ ${view.offer === undefined
 <h2 id="offer-title">${view.offer.headline}</h2>
 <p>${view.offer.details}</p>
 </section>`}
-${view.wallet === null
-  ? null
-  : view.wallet.kind === "apple"
-    ? html`<p class="wallet-row"><a class="wallet" href="${view.wallet.href}">${t(lang, "addToAppleWallet")}</a></p>`
-    : html`<p class="wallet-row"><a class="google-wallet" href="${view.wallet.href}"><img src="${view.wallet.badge}" alt="${t(lang, "addToGoogleWallet")}" width="199" height="55"></a></p>`}
-${view.wallet === null ? null : html`<p class="aside">${t(lang, "walletHint")}</p>`}
 <p class="aside">${t(lang, "keepLink")}</p>
 ${view.hasEmail
   ? null

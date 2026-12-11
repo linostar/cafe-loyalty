@@ -67,6 +67,22 @@ describe("signup", () => {
     expect(retry.statusCode).toBe(201);
   });
 
+  it("stops telling an invite's holder which emails have accounts after 5 such answers", async () => {
+    const { app } = await harness();
+    const existing = await signUp(app);
+    const { token } = await invite();
+    const attempt = (email: string) => app.inject({ method: "POST", url: "/api/auth/signup", payload: { inviteToken: token, email, password: PASSWORD } });
+    for (let tries = 1; tries <= 5; tries += 1) {
+      expect((await attempt(existing.email)).statusCode).toBe(409);
+    }
+    // Refused before the email is looked at, so a new email gets the same answer as a taken one.
+    const taken = await attempt(existing.email);
+    const fresh = await attempt(uniqueEmail());
+    expect(taken.statusCode).toBe(429);
+    expect(fresh.statusCode).toBe(429);
+    expect(fresh.body).toBe(taken.body);
+  });
+
   it("requires a password of at least 10 characters", async () => {
     const { app } = await harness();
     const { token } = await invite();
@@ -157,6 +173,22 @@ describe("sign-in", () => {
       expect((await signIn(app, owner.email, "wrong password!", address)).statusCode).toBe(401);
     }
     expect((await signIn(app, owner.email, PASSWORD, "198.51.100.250")).statusCode).toBe(429);
+  });
+
+  it("keeps the per-account cap off an address the owner signed in from, so failures from elsewhere cannot lock them out there", async () => {
+    const { app } = await harness();
+    const owner = await signUp(app);
+    expect((await signIn(app, owner.email, PASSWORD, "198.51.100.200")).statusCode).toBe(200);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      await signIn(app, owner.email, "wrong password!", `198.51.100.${String(10 + Math.floor(attempt / 10))}`);
+    }
+    expect((await signIn(app, owner.email, PASSWORD, "198.51.100.250")).statusCode).toBe(429);
+    expect((await signIn(app, owner.email, PASSWORD, "198.51.100.200")).statusCode).toBe(200);
+    // That address keeps its own limit on failures.
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      expect((await signIn(app, owner.email, "wrong password!", "198.51.100.200")).statusCode).toBe(401);
+    }
+    expect((await signIn(app, owner.email, PASSWORD, "198.51.100.200")).statusCode).toBe(429);
   });
 
   it("counts an IPv6 /64 network as one address", async () => {
@@ -289,7 +321,7 @@ describe("password change", () => {
   });
 
   it("sets the new password and ends every session and reset link", async () => {
-    const { app, background } = await harness();
+    const { app, background, mailer } = await harness();
     const owner = await signUp(app);
     const other = cookieToken(await signIn(app, owner.email));
     await app.inject({ method: "POST", url: "/api/auth/password-reset", payload: { email: owner.email } });
@@ -310,6 +342,11 @@ describe("password change", () => {
     expect(resets.rows[0]?.n).toBe(0);
     expect((await signIn(app, owner.email)).statusCode).toBe(401);
     expect((await signIn(app, owner.email, "a brand new password")).statusCode).toBe(200);
+    // The owner is told, after the reset link's own email: paired phones stay paired, so the notice says where to check them.
+    await background.drain();
+    expect(mailer.sent.map((message) => message.subject)).toEqual([`Reset your ${PRODUCT_NAME} password`, `Your ${PRODUCT_NAME} password was changed`]);
+    expect(mailer.sent[1]).toMatchObject({ to: owner.email });
+    expect(mailer.sent[1]?.text).not.toContain("a brand new password");
     expect(await auditActions(owner.cafeId)).toContain("owner.password_changed");
   });
 });
@@ -390,6 +427,9 @@ describe("password reset", () => {
     expect((await h.app.inject({ method: "GET", url: "/api/auth/session", headers: withCookie(owner.session) })).statusCode).toBe(401);
     expect((await signIn(h.app, owner.email)).statusCode).toBe(401);
     expect((await signIn(h.app, owner.email, "reset password 123")).statusCode).toBe(200);
+    // One notice for the one reset that worked, and a failed notice never undoes the reset (it is sent afterwards).
+    await h.background.drain();
+    expect(h.mailer.sent.slice(2)).toEqual([expect.objectContaining({ to: owner.email, subject: `Your ${PRODUCT_NAME} password was changed` })]);
     expect(await auditActions(owner.cafeId)).toEqual(
       expect.arrayContaining(["owner.password_reset_requested", "owner.password_reset"]) as unknown,
     );

@@ -108,6 +108,14 @@ export const API_MESSAGES_AR = {
   "End after the start, on the same day.": "اجعل النهاية بعد البداية، في اليوم نفسه.",
   // Results.
   "Choose a month as YYYY-MM, such as 2026-10.": "اختر شهراً بصيغة YYYY-MM، مثل 2026-10.",
+  // Push notifications.
+  "Write the message.": "اكتب الرسالة.",
+  "Use at most 150 characters.": "استخدم 150 حرفاً كحد أقصى.",
+  "You already sent a message for that day. You can send one message a day.": "سبق أن أرسلت رسالة لذلك اليوم. يمكنك إرسال رسالة واحدة في اليوم.",
+  "Your last message is still going out. You can send the next one once it is sent.": "رسالتك الأخيرة لا تزال قيد الإرسال. يمكنك إرسال الرسالة التالية بعد أن تُرسل.",
+  "Your café's plan is suspended. You cannot send messages.": "خطة مقهاك موقوفة. لا يمكنك إرسال الرسائل.",
+  "This message is not in the list. Reload the page.": "هذه الرسالة ليست في القائمة. أعد تحميل الصفحة.",
+  "Use a message from the list.": "استخدم رسالة من القائمة.",
   // Devices and pairing.
   "This counter app is out of date. Keep the phone online: it sends its waiting stamps, then updates itself.":
     "تطبيق الكاونتر هذا قديم. أبقِ الهاتف متصلاً بالإنترنت: سيرسل الأختام المنتظرة ثم يحدّث نفسه.",
@@ -137,6 +145,12 @@ export const API_MESSAGES_AR = {
   "This card has {stamps} of the {required} stamps a reward needs. Add stamps first.": "في هذه البطاقة {stamps} من الأختام، والمكافأة تحتاج {required}. أضف أختاماً أولاً.",
   "This event was already accepted or discarded. Reload the list.": "قُبل هذا الحدث أو أُهمل من قبل. أعد تحميل القائمة.",
   "This list position is not valid. Reload the list.": "موضع القائمة هذا غير صالح. أعد تحميل القائمة.",
+  "Search with at most 254 characters.": "ابحث بـ 254 حرفاً على الأكثر.",
+  "This customer's card does not exist. Reload the page to see the current list.": "بطاقة هذا الزبون غير موجودة. أعد تحميل الصفحة لرؤية القائمة الحالية.",
+  "This number was disputed again after this page was loaded. Check the list, then confirm the number again if it is still this customer's.":
+    "تم التنازع على هذا الرقم مجدداً بعد تحميل هذه الصفحة. راجع القائمة، ثم أكّد الرقم مجدداً إذا كان لا يزال رقم هذا الزبون.",
+  "Reload the page, then confirm the number again.": "أعد تحميل الصفحة، ثم أكّد الرقم مجدداً.",
+  "Use a page number from the list.": "استخدم رقم صفحة من القائمة.",
   "Enter the number in international form, e.g. +96170123456.": "أدخل الرقم بالصيغة الدولية، مثل ‎+96170123456.",
   "This signup link is incomplete. Scan the café's code again.": "رابط التسجيل هذا ناقص. امسح رمز المقهى مجدداً.",
   "Signature must be 64 bytes, base64url-encoded.": "يجب أن يكون التوقيع 64 بايت بترميز base64url.",

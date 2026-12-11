@@ -3,14 +3,24 @@ import { apiMessage, apiText } from "./api-messages.js";
 import { cafePlanSchema, cardColorsShapeSchema, logoHashSchema, stampShapeShapeSchema } from "./admin.js";
 import { DEFAULT_CARD_COLORS } from "./card-colors.js";
 import { WIN_BACK_MAX_COOLDOWN_DAYS, WIN_BACK_OFFER_DAYS } from "./campaigns.js";
+import { singleLine } from "./holder-name.js";
 import { centsSchema } from "./money.js";
 import { syncSignatureSchema } from "./sync.js";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
-const text = (max: number) => z.string().trim().min(1, apiText("Fill this in.")).max(max, apiMessage("Use at most {max} characters.", { max }));
+/** A name on one line (singleLine): no line breaks, control or invisible format characters reach what is stored. */
+const text = (max: number) =>
+  z
+    .string()
+    .transform(singleLine)
+    .pipe(z.string().min(1, apiText("Fill this in.")).max(max, apiMessage("Use at most {max} characters.", { max })));
 const timestamp = z.iso.datetime({ offset: false });
 /** An Arabic name the café may leave out: blank ("") means none, stored as NULL and shown in English (`arabicOr`). */
-const optionalArabic = (max: number) => z.string().trim().max(max, apiMessage("Use at most {max} characters.", { max }));
+const optionalArabic = (max: number) =>
+  z
+    .string()
+    .transform(singleLine)
+    .pipe(z.string().max(max, apiMessage("Use at most {max} characters.", { max })));
 
 /** The Arabic name to show: the café's own, or the English one when it left the Arabic out (null or blank). */
 export function arabicOr(ar: string | null | undefined, en: string): string {
@@ -109,7 +119,10 @@ const orderTypeFields = {
 
 export const orderTypeCreateSchema = z.object({ ...orderTypeFields, active: orderTypeFields.active.default(true) });
 export const orderTypeUpdateSchema = z.object(orderTypeFields).partial().refine(atLeastOneField, apiText("Change at least one field."));
-export const orderTypeSchema = z.object({ id: z.uuid(), ...orderTypeFields });
+// In a response, names are what is stored: the clean-up and the "not empty" rule are for writes only, so a name saved
+// before them (one that singleLine would empty, for example) never makes a client refuse the whole response.
+const storedProgramSchema = loyaltyProgramSchema.extend({ rewardNameAr: z.string(), rewardNameEn: z.string() });
+export const orderTypeSchema = z.object({ id: z.uuid(), ...orderTypeFields, nameAr: z.string(), nameEn: z.string() });
 
 /** Everything the dashboard's café setup screen shows. */
 export const cafeSetupSchema = z.object({
@@ -137,7 +150,7 @@ export const cafeSetupSchema = z.object({
     // The stamp shape (the owner or the operator); the default for a server from before it.
     stampShape: stampShapeShapeSchema,
   }),
-  program: loyaltyProgramSchema.nullable(),
+  program: storedProgramSchema.nullable(),
   orderTypes: z.array(orderTypeSchema),
 });
 
@@ -354,7 +367,7 @@ export const deviceCatalogSchema = z.object({
    */
   winBackOffers: z.array(winBackOfferSchema).default([]),
   orderTypes: z.array(z.object({ id: z.uuid(), nameAr: z.string(), nameEn: z.string(), priceCents: centsSchema, costCents: centsSchema, stampsEarned: z.int() })),
-  program: loyaltyProgramSchema.nullable(),
+  program: storedProgramSchema.nullable(),
 });
 
 /**
@@ -406,7 +419,7 @@ export const walletDeliveriesSchema = z.object({
 export const VISIT_HOURS_WEEKS = 4;
 
 /**
- * Member visits by the weekday and hour they happened in, in the café's time zone (AC 33, 34): visits recorded with
+ * Customer visits by the weekday and hour they happened in, in the café's time zone (AC 33, 34): visits recorded with
  * a loyalty card, held or discarded ones excepted. Visits without a card are never recorded, so they are not here.
  */
 export const visitHoursSchema = z.object({

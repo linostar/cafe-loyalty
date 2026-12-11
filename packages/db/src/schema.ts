@@ -124,6 +124,15 @@ export interface OperatorSessionsTable {
   last_seen_at: ColumnType<Date, never, Date>;
   expires_at: ColumnType<Date, Date, never>;
 }
+/** An operator account event (migration 0043); append-only. */
+export interface OperatorEventsTable {
+  id: ColumnType<string, never, never>;
+  operator_id: ColumnType<string, string, never>;
+  action: ColumnType<OperatorEventAction, OperatorEventAction, never>;
+  client: ColumnType<string, string, never>;
+  occurred_at: CreatedAt;
+}
+export type OperatorEventAction = "operator.signed_in" | "operator.sign_in_failed" | "operator.signed_out" | "operator.password_changed";
 /** A payment an operator recorded for a café (AC 39); never changed. */
 export interface CafePaymentsTable {
   id: ColumnType<string, string | undefined, never>;
@@ -244,7 +253,13 @@ export interface CardsTable {
   id: ColumnType<string, string | undefined, never>;
   cafe_id: ColumnType<string, string, never>;
   /** Null for a card that is not linked to a phone number (the number already had a card at this café). */
-  customer_id: ColumnType<string | null, string | null | undefined, never>;
+  customer_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * The customer (phone number) this unlinked card asked for at signup, when the number already had a card here
+   * (migration 0047). When the number's card is deleted, the oldest card here that claims it gets it (customer_id) and
+   * the claim goes. Never set together with customer_id.
+   */
+  claimed_customer_id: ColumnType<string | null, string | null | undefined, string | null>;
   epoch: ColumnType<number, never, number>;
   web_secret_hash: ColumnType<Buffer, Buffer, Buffer>;
   stamps: ColumnType<number, never, number>;
@@ -252,16 +267,27 @@ export interface CardsTable {
   offers_opt_in_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   email: ColumnType<string | null, never, string | null>;
   email_lookup: ColumnType<Buffer | null, never, Buffer | null>;
+  /**
+   * The address encrypted (AES-256-GCM: IV, tag, ciphertext; bound to the café and the card) and the id of its key
+   * (migration 0044). Null with no address, and on a card not yet encrypted, which is read from `email`.
+   */
+  email_ciphertext: ColumnType<Buffer | null, Buffer | null | undefined, Buffer | null>;
+  email_key_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** The card's email changes and undos so far; each undo link carries the count after its change (migration 0019). */
   email_change_seq: ColumnType<number, never, number>;
   /** The link counts every undo so far voided (an int4multirange, written and tested in SQL): those links no longer work. */
   email_undo_voided: ColumnType<string, never, string>;
   /** When the card was first scanned at a counter: only then may it be stamped by phone number. */
   phone_confirmed_at: ColumnType<Date | null, never, Date>;
-  /** When another card here signed up with the same number: from then on this card is never stamped by number. */
-  phone_disputed_at: ColumnType<Date | null, never, Date>;
+  /**
+   * When another card here signed up with the same number: from then on this card is not stamped by number, until the
+   * owner confirms the number is its holder's on the Members page, which clears it (NULL).
+   */
+  phone_disputed_at: ColumnType<Date | null, never, Date | null>;
   /** The holder's name, given at signup (parseHolderName); null on cards made before it was asked (migration 0032). */
   holder_name: ColumnType<string | null, string | null | undefined, never>;
+  /** The privacy notice accepted at signup (migration 0042): from 2, the Members page shows the number and email. */
+  privacy_notice_version: ColumnType<number, number | undefined, never>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }
@@ -364,6 +390,31 @@ export interface CampaignAnnouncementsTable {
   announced_at: CreatedAt;
 }
 
+/** An owner's message to the customers' passes: one for each café and day, sent by the worker, which sets its result once, when done. */
+export interface CafeMessagesTable {
+  id: ColumnType<string, string | undefined, never>;
+  cafe_id: ColumnType<string, string, never>;
+  body: ColumnType<string, string, never>;
+  /** The owner who wrote it; no foreign key, so the history stays when the account goes. */
+  created_by: ColumnType<string, string, never>;
+  created_at: CreatedAt;
+  /** The café's local day it goes out on (select it with to_char(send_day, 'YYYY-MM-DD') where a string is needed). */
+  send_day: ColumnType<string, string, never>;
+  resent_from: ColumnType<string | null, string | null | undefined, never>;
+  finished_at: ColumnType<Date | null, never, Date>;
+  recipients: ColumnType<number | null, never, number>;
+  notified: ColumnType<number | null, never, number>;
+}
+
+/** A card an owner's message reached, once per message and card, and whether its pass notifies; never changed; deleted with the card. */
+export interface CardMessagesTable {
+  cafe_id: ColumnType<string, string, never>;
+  message_id: ColumnType<string, string, never>;
+  card_id: ColumnType<string, string, never>;
+  notify: ColumnType<boolean, boolean, never>;
+  created_at: CreatedAt;
+}
+
 /**
  * A card's lapse (AC 36), one per card and last visit, with the win-back offer it got, if any, when it got it: the
  * café's terms and margin at that time, until expires_at; closed when used (by used_visit_id), expired or withdrawn.
@@ -455,6 +506,8 @@ export interface GooglePassesTable {
   delivery_error: ColumnType<string | null, never, string | null>;
   /** When the pass last had a notifying write (an offer's announcement, AC 14), set before the write is tried. */
   offer_notified_at: ColumnType<Date | null, never, Date>;
+  /** When the pass last had a notifying write for an owner's message, set before the write is tried. */
+  message_notified_at: ColumnType<Date | null, never, Date>;
   /** The layout the pass was made on (GOOGLE_PASS_LAYOUT_VERSION); the worker's sweep moves older ones on. */
   layout_version: ColumnType<number, number | undefined, never>;
   created_at: CreatedAt;
@@ -553,6 +606,8 @@ export interface Database {
   campaigns: CampaignsTable;
   campaign_order_types: CampaignOrderTypesTable;
   campaign_announcements: CampaignAnnouncementsTable;
+  cafe_messages: CafeMessagesTable;
+  card_messages: CardMessagesTable;
   card_lapses: CardLapsesTable;
   feedback_requests: FeedbackRequestsTable;
   feedback: FeedbackTable;
@@ -564,6 +619,7 @@ export interface Database {
   cafe_pictures: CafePicturesTable;
   operators: OperatorsTable;
   operator_sessions: OperatorSessionsTable;
+  operator_events: OperatorEventsTable;
   cafe_payments: CafePaymentsTable;
   cafe_payment_voids: CafePaymentVoidsTable;
 }
@@ -626,6 +682,7 @@ export const TABLE_COLUMNS = {
     "id",
     "cafe_id",
     "customer_id",
+    "claimed_customer_id",
     "epoch",
     "web_secret_hash",
     "stamps",
@@ -633,6 +690,8 @@ export const TABLE_COLUMNS = {
     "offers_opt_in_at",
     "email",
     "email_lookup",
+    "email_ciphertext",
+    "email_key_id",
     "phone_confirmed_at",
     "phone_disputed_at",
     "created_at",
@@ -640,6 +699,7 @@ export const TABLE_COLUMNS = {
     "email_change_seq",
     "email_undo_voided",
     "holder_name",
+    "privacy_notice_version",
   ],
   customer_recovery_tokens: ["id", "email_lookup", "token_hash", "expires_at", "created_at"],
   sync_events: [
@@ -707,6 +767,19 @@ export const TABLE_COLUMNS = {
   ],
   campaign_order_types: ["cafe_id", "campaign_id", "order_type_id"],
   campaign_announcements: ["cafe_id", "campaign_id", "card_id", "announced_at"],
+  cafe_messages: [
+    "id",
+    "cafe_id",
+    "body",
+    "created_by",
+    "created_at",
+    "send_day",
+    "resent_from",
+    "finished_at",
+    "recipients",
+    "notified",
+  ],
+  card_messages: ["cafe_id", "message_id", "card_id", "notify", "created_at"],
   card_lapses: [
     "id",
     "cafe_id",
@@ -751,6 +824,7 @@ export const TABLE_COLUMNS = {
     "delivery_failed_at",
     "delivery_error",
     "offer_notified_at",
+    "message_notified_at",
     "created_at",
     "layout_version",
   ],
@@ -758,13 +832,14 @@ export const TABLE_COLUMNS = {
   cafe_pictures: ["cafe_id", "square", "stamp_mask", "stamp_mask_hash", "stamp_mask_version", "created_at", "updated_at"],
   operators: ["id", "email", "password_hash", "password_changed_at", "created_at"],
   operator_sessions: ["id", "operator_id", "token_hash", "created_at", "last_seen_at", "expires_at"],
+  operator_events: ["id", "operator_id", "action", "client", "occurred_at"],
   cafe_payments: ["id", "cafe_id", "amount_cents", "paid_on", "method", "reference", "operator_id", "created_at"],
   cafe_payment_voids: ["payment_id", "cafe_id", "reason", "operator_id", "created_at"],
 } as const satisfies ColumnLists;
 
 /**
  * The column holding each table's café: `id` for cafes itself, `cafe_id` for café tables, null for the global tables
- * (customers, reached only through cards, customer recovery tokens, and operators and their sessions), which have
+ * (customers, reached only through cards, customer recovery tokens, and operators, their sessions and events), which have
  * their own tests.
  */
 export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = {
@@ -790,6 +865,8 @@ export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = 
   campaigns: "cafe_id",
   campaign_order_types: "cafe_id",
   campaign_announcements: "cafe_id",
+  cafe_messages: "cafe_id",
+  card_messages: "cafe_id",
   card_lapses: "cafe_id",
   feedback_requests: "cafe_id",
   feedback: "cafe_id",
@@ -801,6 +878,7 @@ export const TENANT_KEY: Readonly<Record<TableName, "id" | "cafe_id" | null>> = 
   cafe_pictures: "cafe_id",
   operators: null,
   operator_sessions: null,
+  operator_events: null,
   cafe_payments: "cafe_id",
   cafe_payment_voids: "cafe_id",
 };

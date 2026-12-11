@@ -1,5 +1,6 @@
 import { apiText, LOG_REDACT_CENSOR, LOG_REDACT_HEADER_PATHS, redactLogObject } from "@cafe-loyalty/shared";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { requireDeclaredProtection } from "./access.js";
 import { handleError } from "./http-errors.js";
 
 export interface AppOptions {
@@ -9,6 +10,9 @@ export interface AppOptions {
   /** Reverse proxies in front of the server, so `request.ip` is the client's address (default 0). */
   trustProxyHops?: number;
 }
+
+/** The longest a client may take to send one whole request (headers and body). */
+export const REQUEST_TIMEOUT_MS = 120_000;
 
 /** A path segment that looks like a random secret (at least 16 URL-safe characters). */
 const SECRET_LIKE_SEGMENT = /^[A-Za-z0-9_-]{16,}$/;
@@ -74,13 +78,18 @@ export function buildApp(options: AppOptions): FastifyInstance {
     trustProxy: (_address: string, hop: number) => hop < (options.trustProxyHops ?? 0),
     // /recover/ and /c/<secret>/ reach the same pages as without the slash.
     ignoreTrailingSlash: true,
+    // Fastify's default (0) also turns off Node's own limit, so a client could send a body as slowly as it liked and
+    // hold its connection for good. The largest body (a logo, under 3 MB) fits even on a slow phone link.
+    requestTimeout: REQUEST_TIMEOUT_MS,
   });
 
   // JSON only: text/plain is a CORS "simple" type, so a cross-site form could send it without a preflight.
   app.removeContentTypeParser("text/plain");
   app.setErrorHandler(handleError);
 
-  app.get("/health/live", () => ({ status: "ok" }));
+  // Before the first route: every route of this app, here and in any plugin, must say what guards it.
+  requireDeclaredProtection(app);
+  app.get("/health/live", { config: { protectedBy: "public" } }, () => ({ status: "ok" }));
 
   // Replaces Fastify's default handler, whose log message contains the raw URL (secrets included).
   // Its own no-store: a 404 never passes through the API plugin's hooks.

@@ -112,7 +112,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5 # 18-alpine, multi-arch index
+        image: postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395 # 18-alpine, multi-arch index; the digest of deploy/compose.yaml
         env:
           # Throwaway test cluster reachable only from this job: trust auth, so no credential exists to leak.
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -199,7 +199,8 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.e2e == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The tests alone take about 18 minutes since the Members screens (789 tests); setup comes on top.
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

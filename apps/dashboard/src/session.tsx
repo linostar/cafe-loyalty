@@ -35,6 +35,8 @@ export function useApiData<T extends z.ZodType>(
   path: string,
   schema: T,
   reloadKey = 0,
+  /** Sent as a POST's JSON body when given (a search kept out of the address); loaded again whenever it changes. */
+  body?: unknown,
 ): [ApiData<z.output<T>>, (data: z.output<T> | ((current: z.output<T>) => z.output<T>)) => void, () => void] {
   const onSessionEnded = useContext(SessionEndedContext);
   const [state, setState] = useState<ApiData<z.output<T>>>({ status: "loading" });
@@ -42,11 +44,13 @@ export function useApiData<T extends z.ZodType>(
   // New data the page set (a write's answer): a load that started before it answers for an older state, so its result,
   // or its failure, is dropped.
   const writes = useRef(0);
+  // By value, so a caller may pass a new object with the same contents on every render.
+  const sent = body === undefined ? undefined : JSON.stringify(body);
 
   useEffect(() => {
     let current = true;
     const writesAtStart = writes.current;
-    apiRequest("GET", path, schema).then(
+    (sent === undefined ? apiRequest("GET", path, schema) : apiRequest("POST", path, schema, JSON.parse(sent))).then(
       (data) => {
         if (current && writes.current === writesAtStart) {
           setState({ status: "loaded", data });
@@ -66,7 +70,7 @@ export function useApiData<T extends z.ZodType>(
     return () => {
       current = false;
     };
-  }, [path, schema, reloadKey, attempt, onSessionEnded]);
+  }, [path, schema, reloadKey, attempt, onSessionEnded, sent]);
 
   return [
     state,

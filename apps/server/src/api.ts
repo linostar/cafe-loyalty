@@ -9,8 +9,10 @@ import { cafeRoutes } from "./cafe-routes.js";
 import { campaignRoutes } from "./campaign-routes.js";
 import { deviceRoutes } from "./device-routes.js";
 import { feedbackRoutes } from "./feedback-routes.js";
+import { membersRoutes } from "./members-routes.js";
 import { registerLogoFiles } from "./logo-routes.js";
 import type { Mailer } from "./mailer.js";
+import { notificationRoutes } from "./notification-routes.js";
 import { ownerAuthRoutes } from "./owner-auth.js";
 import { resultsRoutes } from "./results-routes.js";
 import { stampingRoutes } from "./stamping.js";
@@ -31,19 +33,21 @@ export interface ApiOptions {
   releaseBuiltAt: Date;
   /** Card QR keys and the phone lookup pepper, to identify the cards of visits and redemptions. */
   secrets: CustomerSecrets;
-  /** The job queue (send only), for pass updates queued with stamps and redemptions; undefined when it could not start. */
+  /** The job queue (send only), for the jobs routes queue in their transaction (pass updates, owner messages); undefined when it could not start. */
   jobs: PgBoss | undefined;
 }
 
 /** Every API route, behind the access control each declares. Register with `{ prefix: "/api" }`. */
 export function apiRoutes(app: FastifyInstance, options: ApiOptions, done: (error?: Error) => void): void {
   registerAccessControl(app, options.db);
-  void app.register(adminRoutes, { prefix: "/admin", db: options.db, dashboardUrl: options.dashboardUrl });
+  void app.register(adminRoutes, { prefix: "/admin", db: options.db, background: options.background, dashboardUrl: options.dashboardUrl });
   void app.register(ownerAuthRoutes, { prefix: "/auth", db: options.db, mailer: options.mailer, background: options.background, dashboardUrl: options.dashboardUrl });
   void app.register(cafeRoutes, { db: options.db, publicUrl: options.publicUrl, jobs: options.jobs });
   void app.register(campaignRoutes, { db: options.db, jobs: options.jobs });
+  void app.register(notificationRoutes, { db: options.db, jobs: options.jobs });
   void app.register(staffRoutes, { db: options.db });
   void app.register(feedbackRoutes, { db: options.db });
+  void app.register(membersRoutes, { db: options.db, secrets: options.secrets });
   void app.register(resultsRoutes, { db: options.db });
   void app.register(deviceRoutes, { db: options.db, counterUrl: options.counterUrl, releaseBuiltAt: options.releaseBuiltAt });
   void app.register(syncRoutes, { db: options.db, secrets: options.secrets, jobs: options.jobs });

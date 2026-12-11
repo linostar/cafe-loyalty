@@ -11,6 +11,7 @@ const SIGNED_IN = {
   "GET /api/auth/session": reply(200, SESSION),
   "GET /api/cafe": reply(200, { cafe: { id: SESSION.cafe.id, name: SESSION.cafe.name, catalogVersion: 1, minMarginPercent: 30, winBack: { discount: null, cooldownDays: 30 } }, program: null, orderTypes: [] }),
   "GET /api/campaigns": reply(200, { running: [], ended: [] }),
+  "GET /api/notifications": reply(200, { items: [], total: 0, page: 1, pageSize: 20, audience: 0, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null }),
   "GET /api/cafe/join": reply(200, { joinUrl: "https://card.example.test/join/0123456789abcdef0123456789abcdef" }),
   "GET /api/staff": reply(200, { staff: [] }),
   "GET /api/devices": reply(200, { devices: [], pairingCodes: [], counterUrl: "https://counter.example.test" }),
@@ -30,7 +31,7 @@ const SIGNED_IN = {
   "GET /api/cafe/visit-hours": reply(200, visitHours(Array.from({ length: 7 }, () => Array.from({ length: 24 }, (_, hour) => 100 + hour)))),
 };
 
-for (const path of ["/", "/cafe", "/campaigns", "/staff", "/devices", "/review", "/results", "/account"]) {
+for (const path of ["/", "/cafe", "/campaigns", "/notifications", "/staff", "/devices", "/review", "/results", "/members", "/account"]) {
   test(`fits a 360 px phone screen when signed in at ${path}, within the Content-Security-Policy`, async ({ page }) => {
     const refused = cspViolations(page);
     await page.unrouteAll();
@@ -62,7 +63,7 @@ test("shows busy and quiet hours on the home page, the whole week visible on a 3
   await page.unrouteAll();
   await mockApi(page, SIGNED_IN);
   await page.goto("/");
-  const table = page.getByRole("region", { name: "Busy and quiet hours" }).getByRole("table", { name: "Member visits by hour and weekday" });
+  const table = page.getByRole("region", { name: "Busy and quiet hours" }).getByRole("table", { name: "Customer visits by hour and weekday" });
   await expect(table.getByRole("row")).toHaveCount(25);
   await expect(table.getByRole("row", { name: /^23:00/ })).toContainText("123");
   const hidden = await table.evaluate((element) => {
@@ -164,7 +165,7 @@ test("frames each busy level differently under forced colours, as the legend doe
   await page.emulateMedia({ forcedColors: "active" });
   await page.goto("/");
   // The table loads after the page: read the frames once it is drawn.
-  await expect(page.getByRole("table", { name: "Member visits by hour and weekday" }).locator("td.level-4")).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Customer visits by hour and weekday" }).locator("td.level-4")).toHaveCount(1);
   const frames = await page.evaluate(() =>
     [1, 2, 3, 4].map((level) => {
       const cell = document.querySelector(`.visit-hours td.level-${String(level)}`);
@@ -344,7 +345,7 @@ test("shows this month's figures so far on Home", async ({ page }) => {
   await mockApi(page, SIGNED_IN);
   await page.goto("/");
   const month = page.getByRole("region", { name: "This month so far" });
-  await expect(month.getByRole("listitem").filter({ hasText: "Member visits" })).toContainText("99999");
+  await expect(month.getByRole("listitem").filter({ hasText: "Customer visits" })).toContainText("99999");
   await expect(month.getByRole("listitem").filter({ hasText: "Rewards redeemed" })).toContainText("9999");
   await expect(month.getByRole("link", { name: "See all results" })).toHaveAttribute("href", "/results");
 });

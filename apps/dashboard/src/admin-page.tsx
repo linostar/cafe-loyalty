@@ -25,6 +25,7 @@ import { ApiRequestError, apiRequest, isStale } from "./api.js";
 import { CardPreview, LogoForm, StampShapeForm } from "./card-branding.js";
 import { ConfirmButton, Field, Form, FormError, Notice, useSubmit, type SubmitState } from "./forms.js";
 import { dateFormat, type Later, type Translate, useApiText, useCommonT, useLang, useT } from "./i18n.js";
+import { MembersPage } from "./members-page.js";
 import { parseUsdInput } from "./money-input.js";
 import { ChangePasswordForm } from "./password-form.js";
 import { PageStatus, SessionEndedContext, useApiData } from "./session.js";
@@ -95,6 +96,8 @@ const AR = {
   "Open a café to make its owner's signup link, set its plan or record a payment. Every change goes in the café's audit log.":
     "افتح مقهى لإنشاء رابط تسجيل مالكه أو تحديد خطته أو تسجيل دفعة. يُسجَّل كل تغيير في سجل تدقيق المقهى.",
   "All cafés": "كل المقاهي",
+  "See the customers": "عرض الزبائن",
+  "Back to {name}": "العودة إلى {name}",
   "Open {name}": "افتح {name}",
   "Change password": "تغيير كلمة المرور",
   "There is no café at this address.": "لا يوجد مقهى بهذا العنوان.",
@@ -1046,6 +1049,11 @@ function CafeDetailPage({ cafeId }: { cafeId: string }) {
       <p className="page-intro">
         {t("Created {day}. Paid in all: {amount}.", { day: dayFormat.format(new Date(cafe.createdAt)), amount: formatUsd(cafe.paidCents, "en") })}
       </p>
+      <p>
+        <a className="action-link" href={`/admin/cafes/${cafe.id}/members`}>
+          {t("See the customers")}
+        </a>
+      </p>
       <Notice>{notice === null ? null : notice(t, lang)}</Notice>
       <div className="card">
         <OwnerLinks
@@ -1131,6 +1139,38 @@ function CafeDetailPage({ cafeId }: { cafeId: string }) {
   );
 }
 
+/** `/admin/cafes/<id>/members`: the café's members, as its owner sees them (every view audited in the café). */
+function CafeMembersPage({ cafeId }: { cafeId: string }) {
+  const t = useT(AR);
+  const [state, , retry] = useApiData("/api/admin/cafes", adminCafesSchema);
+  if (state.status !== "loaded") {
+    return <PageStatus state={state} onRetry={retry} />;
+  }
+  const cafe = state.data.cafes.find((entry) => entry.id === cafeId);
+  if (cafe === undefined) {
+    return (
+      <section aria-labelledby="admin-cafe-missing">
+        <BackToList />
+        <p id="admin-cafe-missing" role="alert" className="form-error">
+          {t("There is no café at this address.")}
+        </p>
+      </section>
+    );
+  }
+  return (
+    <MembersPage
+      endpoint={`/api/admin/cafes/${cafe.id}/members`}
+      deletePath={(cardId) => `/api/admin/cafes/${cafe.id}/members/${cardId}`}
+      cafeName={cafe.name}
+      back={
+        <p>
+          <a href={`/admin/cafes/${cafe.id}`}>{t("Back to {name}", { name: cafe.name })}</a>
+        </p>
+      }
+    />
+  );
+}
+
 /** `/admin/password`: the operator's own password; changing it ends every session of theirs. */
 function PasswordPage({ session, onChanged }: { session: OperatorSession; onChanged: () => void }) {
   const t = useT(AR);
@@ -1147,12 +1187,17 @@ function PasswordPage({ session, onChanged }: { session: OperatorSession; onChan
 }
 
 const CAFE_PATH = /^\/admin\/cafes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const MEMBERS_PATH = /^\/admin\/cafes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/members$/i;
 
 /** The admin page for `path`; an unknown /admin path shows the café list. */
 function AdminPage({ path, session, signOut }: { path: string; session: OperatorSession; signOut: (notice: string) => void }) {
   const cafeId = CAFE_PATH.exec(path)?.[1];
   if (cafeId !== undefined) {
     return <CafeDetailPage cafeId={cafeId} />;
+  }
+  const membersOf = MEMBERS_PATH.exec(path)?.[1];
+  if (membersOf !== undefined) {
+    return <CafeMembersPage cafeId={membersOf} />;
   }
   switch (path) {
     case "/admin/cafes/new":

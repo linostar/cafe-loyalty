@@ -275,6 +275,20 @@ test.describe("customer page details", () => {
     await expect(page.getByText(t("en", "walletHint"))).toBeVisible();
   });
 
+  test("the card puts the wallet button first, in view on a small phone without scrolling, before the QR", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    for (const lang of ["en", "ar"] as const) {
+      await serve(page, card(lang, { wallet: { kind: "apple", href: "/c/fake/apple-pass" } }));
+      await page.goto(`${ORIGIN}/`);
+      const wallet = page.getByRole("link", { name: t(lang, "addToAppleWallet") });
+      await expect(wallet).toBeInViewport();
+      // The hint follows it as plain text, ahead of the card's heading.
+      const order = await page.evaluate(() => [...document.querySelectorAll("main .wallet-row, main .aside, main h1, main img.qr")].map((element) => element.className || element.tagName));
+      expect(order.slice(0, 4)).toEqual(["wallet-row", "aside", "H1", "qr"]);
+      await page.unrouteAll();
+    }
+  });
+
   // Which language switch each page gets is the routes' choice, tested with them (customer-pages.integration.test.ts).
   test("every page offers a home-screen icon and a theme colour", async ({ page }) => {
     await serve(page, deletedView("ar", "/deleted?lang=en"));

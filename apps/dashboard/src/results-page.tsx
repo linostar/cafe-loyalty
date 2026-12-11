@@ -8,12 +8,12 @@ const AR = {
   Results: "النتائج",
   Month: "الشهر",
   "{month} (so far)": "{month} (حتى الآن)",
-  "{month} so far, still running. Member visits only: visits recorded with a loyalty card, counted in café time.":
-    "{month} حتى الآن، ولا يزال جارياً. زيارات الأعضاء فقط: الزيارات المسجّلة ببطاقة ولاء، بتوقيت المقهى.",
-  "All of {month}. Member visits only: visits recorded with a loyalty card, counted in café time.":
-    "كامل {month}. زيارات الأعضاء فقط: الزيارات المسجّلة ببطاقة ولاء، بتوقيت المقهى.",
+  "{month} so far, still running. Customer visits only: visits recorded with a loyalty card, counted in café time.":
+    "{month} حتى الآن، ولا يزال جارياً. زيارات الزبائن فقط: الزيارات المسجّلة ببطاقة ولاء، بتوقيت المقهى.",
+  "All of {month}. Customer visits only: visits recorded with a loyalty card, counted in café time.":
+    "كامل {month}. زيارات الزبائن فقط: الزيارات المسجّلة ببطاقة ولاء، بتوقيت المقهى.",
   "Showing {month}.": "تُعرض نتائج {month}.",
-  "Member visits": "زيارات الأعضاء",
+  "Customer visits": "زيارات الزبائن",
   "Customers won back: regulars who had stayed away and came back": "الزبائن المسترجَعون: زبائن دائمون غابوا ثم عادوا",
   "Quiet-hour visits with a campaign discount": "زيارات ساعات الهدوء بخصم حملة",
   "Rewards redeemed": "المكافآت المستبدلة",
@@ -95,15 +95,15 @@ export function ResultsPage() {
           <p className="page-intro">
             {t(
               report.current
-                ? "{month} so far, still running. Member visits only: visits recorded with a loyalty card, counted in café time."
-                : "All of {month}. Member visits only: visits recorded with a loyalty card, counted in café time.",
+                ? "{month} so far, still running. Customer visits only: visits recorded with a loyalty card, counted in café time."
+                : "All of {month}. Customer visits only: visits recorded with a loyalty card, counted in café time.",
               { month },
             )}
           </p>
           <ul className="stats">
             <li>
               <p className="stat-value">{report.memberVisits}</p>
-              <p>{t("Member visits")}</p>
+              <p>{t("Customer visits")}</p>
             </li>
             <li>
               <p className="stat-value">{report.customersWonBack}</p>

@@ -33,7 +33,7 @@ test("shows this month's results so far, and another month picked from the list 
   await expect(picker.getByRole("option")).toHaveText(["October 2026 (so far)", "September 2026"]);
   await expect(page.getByText("October 2026 so far, still running.", { exact: false })).toBeVisible();
   for (const [value, label] of [
-    ["412", "Member visits"],
+    ["412", "Customer visits"],
     ["6", "Customers won back"],
     ["58", "Quiet-hour visits"],
     ["21", "Rewards redeemed"],
@@ -49,7 +49,7 @@ test("shows this month's results so far, and another month picked from the list 
   await picker.selectOption("2026-09");
   await expect(page.getByRole("status")).toHaveText("Showing September 2026.");
   await expect(page.getByText("All of September 2026.", { exact: false })).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: "Member visits" })).toContainText("377");
+  await expect(page.getByRole("listitem").filter({ hasText: "Customer visits" })).toContainText("377");
   await expect(page.getByRole("table", { name: "Offers in September 2026" })).toBeVisible();
   await expect(picker).toBeFocused();
 });
@@ -58,7 +58,7 @@ test("shows a café without member visits yet only this month, at zero", async (
   await mockApi(page, { "GET /api/auth/session": reply(200, SESSION), "GET /api/results": reply(200, { ...report("2026-10", true, 0), months: ["2026-10"], customersWonBack: 0 }) });
   await page.goto("/results");
   await expect(page.getByRole("combobox", { name: "Month" }).getByRole("option")).toHaveText(["October 2026 (so far)"]);
-  await expect(page.getByRole("listitem").filter({ hasText: "Member visits" })).toContainText("0");
+  await expect(page.getByRole("listitem").filter({ hasText: "Customer visits" })).toContainText("0");
 });
 
 test("tells the owner when the operator suspended the café (AC 39)", async ({ page }) => {

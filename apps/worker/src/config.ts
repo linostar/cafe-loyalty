@@ -1,4 +1,4 @@
-import { base64PemSchema, googleIssuerIdSchema, googleServiceAccountSchema, keyFitsCertificate, keyringSchema } from "@cafe-loyalty/db";
+import { base64PemSchema, googleIssuerIdSchema, googleServiceAccountSchema, keyFitsCertificate, keyringSchema, originSchema } from "@cafe-loyalty/db";
 import { loadEnv } from "@cafe-loyalty/shared";
 import { z } from "zod";
 
@@ -26,7 +26,8 @@ const workerEnvSchema = z
     GOOGLE_WALLET_ISSUER_ID: googleIssuerIdSchema.optional(),
     GOOGLE_WALLET_SERVICE_ACCOUNT: googleServiceAccountSchema.optional(),
     CARD_QR_KEYS: keyringSchema.optional(),
-    PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
+    // Checked as the server checks it: the worker builds the feedback link and picture addresses of passes on it.
+    PUBLIC_URL: originSchema("customer pages", "https://card.example.com").optional(),
   })
   .superRefine((env, context) => {
     const missing = APPLE_KEYS.filter((key) => env[key] === undefined);
@@ -45,6 +46,9 @@ const workerEnvSchema = z
       for (const key of GOOGLE_NEEDS.filter((need) => env[need] === undefined)) {
         context.addIssue({ code: "custom", path: [key], message: "Set it as the server has it: Google Wallet objects carry the card's QR and the server's logo address." });
       }
+    }
+    if (env.NODE_ENV === "production" && env.PUBLIC_URL !== undefined && URL.canParse(env.PUBLIC_URL) && new URL(env.PUBLIC_URL).protocol !== "https:") {
+      context.addIssue({ code: "custom", path: ["PUBLIC_URL"], message: "Use an https address in production." });
     }
     if (
       env.APPLE_PASS_CERTIFICATE !== undefined &&
