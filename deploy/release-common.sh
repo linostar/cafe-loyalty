@@ -64,18 +64,19 @@ compose() {
 # Reads the environment's database volume with the Compose file's PostgreSQL image (image $1 is APP_IMAGE): sets
 # pg_major (that image's major version), pg_found (the major versions whose data the volume holds, space separated) and
 # pg_upgraded (yes when pg-upgrade.sh finished moving the data to pg_major). Each major version keeps its data in its
-# own directory of the volume (<major>/docker), so a new major version starts on an empty one.
+# own directory of the volume (<major>/docker), and a new major version's image refuses to start while another one's is
+# there. pg-upgrade.sh renames the old version's to <major>/docker-before-upgrade, which still counts here.
 read_postgres_volume() {
   local lines
   # shellcheck disable=SC2016 # The container's shell expands these.
   lines=$(compose "$1" run --rm --no-deps -T --entrypoint sh postgres -c '
     echo "$PG_MAJOR"
     if [ -e "/var/lib/postgresql/$PG_MAJOR/.upgraded" ]; then echo yes; else echo no; fi
-    for found in /var/lib/postgresql/*/docker/PG_VERSION; do if [ -f "$found" ]; then cat "$found"; fi; done' </dev/null) ||
+    for found in /var/lib/postgresql/*/docker/PG_VERSION /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then cat "$found"; fi; done' </dev/null) ||
     fail "cannot read the $env database volume."
   pg_major=$(sed -n 1p <<<"$lines")
   pg_upgraded=$(sed -n 2p <<<"$lines")
-  pg_found=$(sed -n '3,$p' <<<"$lines" | tr '\n' ' ')
+  pg_found=$(sed -n '3,$p' <<<"$lines" | sort -un | tr '\n' ' ')
   [[ $pg_major =~ ^[0-9]+$ && $pg_found =~ ^([0-9]+\ )*$ ]] || fail "cannot read the $env database volume (got: $lines)."
 }
 
@@ -83,8 +84,8 @@ read_postgres_volume() {
 other_majors() { tr ' ' '\n' <<<"$pg_found" | grep -vx -e "$pg_major" -e '' | tr '\n' ' ' | sed 's/ $//' || true; }
 
 # Refuses (before anything changes) to start the Compose file's PostgreSQL on a volume that holds another major
-# version's data it was not upgraded from: it would start on a new, empty database, and the release's migrations would
-# make that the environment's database.
+# version's data it was not upgraded from: the new version would not start, and the deploy would have stopped the old
+# one.
 check_postgres_volume() {
   # Before the first deploy there is nothing to lose, and reading would make the volume (backup.sh skips the
   # environment only while there is none).
@@ -94,7 +95,7 @@ check_postgres_volume() {
   local other
   other=$(other_majors)
   [[ -z $other || $pg_upgraded == yes ]] && return 0
-  fail "the $env database is PostgreSQL $other data and the Compose file runs PostgreSQL $pg_major, which would start on an empty database, so nothing was deployed: run /opt/$APP/bin/pg-upgrade.sh $env first (README, Upgrading PostgreSQL)."
+  fail "the $env database is PostgreSQL $other data and the Compose file runs PostgreSQL $pg_major, which does not start on it, so nothing was deployed: run /opt/$APP/bin/pg-upgrade.sh $env first (README, Upgrading PostgreSQL)."
 }
 
 record() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $2 $3" >>"$releases"; }

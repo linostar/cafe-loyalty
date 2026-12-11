@@ -15,8 +15,8 @@ x-app: &app
 
 services:
   postgres:
-    # Same as CI and development (compose.dev.yaml): the tests run on this server. A new major version starts on an
-    # empty directory of the volume: deploy.sh refuses it until pg-upgrade.sh moves the data (README, Upgrading PostgreSQL).
+    # Same as CI and development (compose.dev.yaml): the tests run on this server. A new major version does not start
+    # on the old one's data: deploy.sh refuses it until pg-upgrade.sh moves the data (README, Upgrading PostgreSQL).
     image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89 # 19-alpine, multi-arch index
     # POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB; no port is published (AC 50).
     env_file: database.env

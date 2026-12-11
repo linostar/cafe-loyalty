@@ -2,10 +2,12 @@
 # Moves one environment's database to the major version of the Compose file's PostgreSQL image (README, Upgrading
 # PostgreSQL): `pg-upgrade.sh <production|staging>`, as root, after provision.sh installed a Compose file with a new
 # major version. With the server and worker stopped: a pre-deploy backup (backup.sh) of the running PostgreSQL, then the
-# new version starts on its own, empty directory of the volume, gets the backup's roles and database, the role passwords
-# (the release's bootstrap) and must hold the same rows in every table; then the running release starts again. The old
-# version's directory is not changed, so on any failure the old version starts again on it and the release runs as
-# before. Does nothing when the environment's database is on that version already.
+# old version's data directory is renamed (<old>/docker-before-upgrade: the new version's image refuses to start next
+# to an <old>/docker), and the new version starts on its own, empty directory of the volume, gets the backup's roles
+# and database, the role passwords (the release's bootstrap) and must hold the same rows in every table; then the
+# running release starts again. The old version's data is not changed, so on any failure its directory is renamed
+# back, the old version starts again on it and the release runs as before. Does nothing when the environment's
+# database is on that version already.
 set -euo pipefail
 
 SCRIPT=pg-upgrade
@@ -57,9 +59,12 @@ override=$(mktemp)
 trap 'rm -f "$override"' EXIT
 printf '%s\n' services: '  postgres:' "    image: $old_image" >"$override"
 old_compose() { APP_IMAGE=$image docker compose --project-directory "$dir" -f "$COMPOSE_FILE" -f "$override" "$@"; }
-remove_new_data() {
-  compose "$image" run --rm --no-deps -T --entrypoint rm postgres -rf "/var/lib/postgresql/$pg_major" </dev/null
-}
+on_volume() { compose "$image" run --rm --no-deps -T --entrypoint sh postgres -c "$1" </dev/null; }
+old_data=/var/lib/postgresql/$old/docker aside=/var/lib/postgresql/$old/docker-before-upgrade
+remove_new_data() { on_volume "rm -rf /var/lib/postgresql/$pg_major"; }
+# A run stopped half way (the machine went down) leaves the old data renamed: this run would not find it.
+on_volume "[ ! -e $aside ]" ||
+  fail "$aside exists: an earlier pg-upgrade.sh did not finish. Rename it back to $old_data and remove /var/lib/postgresql/$pg_major (README, Upgrading PostgreSQL), then run this again."
 
 switched=no
 # Puts the environment back as it was (the old version on its untouched data, the release running) and fails with $1.
@@ -68,6 +73,8 @@ go_back() {
   if [[ $switched == yes ]]; then
     compose "$image" stop server worker postgres || true
     remove_new_data || log "cannot remove /var/lib/postgresql/$pg_major from the $env volume; remove it before a new try."
+    on_volume "if [ -d $aside ] && [ ! -e $old_data ]; then mv $aside $old_data; fi; [ -d $old_data ]" ||
+      fail "cannot rename $aside back to $old_data in the $env volume: $env is down (README, Upgrading PostgreSQL)."
     old_compose up -d --wait --wait-timeout 300 postgres || fail "PostgreSQL $old did not start again: $env is down."
   fi
   if start_release "$commit" "$digest"; then
@@ -94,6 +101,7 @@ switched=yes
 compose "$image" stop postgres || go_back "PostgreSQL $old did not stop"
 # What an earlier try left there (not finished: no .upgraded).
 remove_new_data || go_back "cannot empty /var/lib/postgresql/$pg_major"
+on_volume "mv $old_data $aside" || go_back "cannot rename $old_data"
 compose "$image" up -d --wait --wait-timeout 120 postgres || go_back "PostgreSQL $pg_major did not start"
 new=$(postgres_container)
 # Their errors can quote a row's data, so they are not logged (as in restore-test.sh): rerun by hand to see them.
@@ -111,4 +119,4 @@ after=$(row_counts "$new") || go_back "cannot count the rows of the restored dat
 docker exec -u postgres "$new" touch "/var/lib/postgresql/$pg_major/.upgraded" || go_back "cannot mark the upgrade as done"
 
 start_release "$commit" "$digest" || go_back "$commit did not get ready on PostgreSQL $pg_major"
-log "the $env database is on PostgreSQL $pg_major. The data of PostgreSQL $old stays in /var/lib/postgresql/$old of the volume until you remove it (README, Upgrading PostgreSQL)."
+log "the $env database is on PostgreSQL $pg_major. The data of PostgreSQL $old stays in $aside of the volume until you remove it (README, Upgrading PostgreSQL)."
