@@ -97,12 +97,13 @@ const GOOGLE: GooglePassSettings = { issuerId: "3388000000012345678", publicUrl:
 
 /**
  * A worker's job queue writing its log lines to `lines`; `apns: false` is a worker without Apple Wallet, `google:
- * false` one without Google Wallet.
+ * false` one without Google Wallet, `schedules: false` one that fires no schedule (for a test that queues a scheduled
+ * job by hand, which a scheduled run would otherwise race).
  */
-function jobQueue({ apns = true, google = true } = {}) {
+function jobQueue({ apns = true, google = true, schedules = true } = {}) {
   const lines: Record<string, unknown>[] = [];
   const logger = pino({ level: "info" }, { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) });
-  const boss = createJobQueue(db.appUrl, logger, { applicationName: "worker-test", maxConnections: 4 });
+  const boss = createJobQueue(db.appUrl, logger, { applicationName: "worker-test", maxConnections: 4, ...(schedules ? {} : { schedule: false as const }) });
   const pusher = new FakePusher();
   const wallet = new FakeGoogleWallet();
   const task = jobQueueTask(boss, logger, 15_000, { db: db.app.db, pusher: apns ? pusher : undefined, google: google ? { wallet, settings: GOOGLE } : undefined });
@@ -126,19 +127,14 @@ const finished = async (boss: ReturnType<typeof jobQueue>["boss"], queue: string
 };
 
 /**
- * Removes the queue's schedule and waits until no run it queued is left: neither a job on the queue nor an occurrence
- * pg-boss has yet to forward to it (its `__pgboss__send-it` job, which send()s the queue's job). One query, so a forward
- * between two reads cannot slip past. A later test's start schedules the queue again.
+ * Waits until no job is left on the queue, for a worker started with `schedules: false`: a run an earlier test's
+ * worker scheduled and forwarded is let finish first. Nothing new comes: this worker fires no schedule, and an
+ * occurrence an earlier worker left unforwarded (its `__pgboss__send-it` job) waits for a worker that fires schedules.
  */
-async function unscheduleAndDrain(boss: ReturnType<typeof jobQueue>["boss"], queue: string): Promise<void> {
-  await boss.unschedule(queue);
+async function drainQueue(queue: string): Promise<void> {
   await vi.waitFor(
     async () => {
-      const { rows } = await admin.query<{ open: number }>(
-        `SELECT count(*)::int AS open FROM pgboss.job
-          WHERE (name = $1 OR (name = '__pgboss__send-it' AND data->>'name' = $1)) AND state IN ('created', 'retry', 'active')`,
-        [queue],
-      );
+      const { rows } = await admin.query<{ open: number }>("SELECT count(*)::int AS open FROM pgboss.job WHERE name = $1 AND state IN ('created', 'retry', 'active')", [queue]);
       expect(rows[0]?.open).toBe(0);
     },
     { timeout: 20_000, interval: 250 },
@@ -374,13 +370,12 @@ describe("job queue", () => {
   });
 
   it("sends a café's message at once on the job the server queues, at any hour", async () => {
-    const { boss, task, lines } = jobQueue();
+    // No schedule fires: the schedule's own run (every 5 minutes) would send the message first when the test runs in such
+    // a minute, and this test sends the job itself.
+    const { boss, task, lines } = jobQueue({ schedules: false });
     await task.start();
     try {
-      // The schedule's own run (every 5 minutes) would send the message first when the test runs in such a minute: this
-      // test sends the job itself. A run the schedule queued just before is let finish first; a later test's start
-      // schedules it again.
-      await unscheduleAndDrain(boss, MESSAGES_QUEUE);
+      await drainQueue(MESSAGES_QUEUE);
       const cafeId = await cafeAtHour(3, null);
       const card = await offerCard(cafeId);
       const { rows } = await admin.query<{ id: string }>(
@@ -402,7 +397,8 @@ describe("job queue", () => {
   });
 
   it("sends only the job's own café on the job the server queues, and leaves another café's due message to its own job", async () => {
-    const { boss, task } = jobQueue();
+    // No schedule fires, as in the test above: a scheduled run would send café B's message too.
+    const { boss, task } = jobQueue({ schedules: false });
     await task.start();
     const due = async (cafeId: string) =>
       (
@@ -416,7 +412,7 @@ describe("job queue", () => {
       (await admin.query<{ done: boolean }>("SELECT finished_at IS NOT NULL AS done FROM app.cafe_messages WHERE id = $1", [messageId])).rows[0]?.done;
     let other: string | undefined;
     try {
-      await unscheduleAndDrain(boss, MESSAGES_QUEUE);
+      await drainQueue(MESSAGES_QUEUE);
       const cafeA = await cafeAtHour(12, null);
       const cafeB = await cafeAtHour(12, null);
       await offerCard(cafeA);
@@ -746,14 +742,14 @@ describe("job queue", () => {
   it("moves passes on an older layout onto this release's, once, so a pass nobody stamps gets the new layout too", async () => {
     const apple = await passWithDevices(1);
     const google = await googlePass();
-    const { boss, task, pusher, wallet } = jobQueue();
+    // No schedule fires: the sweep's own schedule (minutes 4, 19, 34 and 49) would take these passes first when the test
+    // runs in such a minute, and the test's sweep below would then find none: this test runs the sweep itself.
+    const { boss, task, pusher, wallet } = jobQueue({ schedules: false });
     await task.start();
     try {
-      // The sweep's own schedule (minutes 4, 19, 34 and 49) would take these passes first when the test runs in such a
-      // minute, and the test's sweep below would then find none: this test runs the sweep itself. Removed before the
-      // passes are made outdated; a later test's start schedules it again. A run the schedule queued just before is let
-      // finish first: it finds these passes delivered and on the current layouts, so it leaves them.
-      await unscheduleAndDrain(boss, RESEND_QUEUE);
+      // A run an earlier worker queued is let finish first, before the passes are made outdated: it finds them delivered
+      // and on the current layouts, so it leaves them.
+      await drainQueue(RESEND_QUEUE);
       // As an earlier release left them: delivered, on its layouts.
       await admin.query("UPDATE app.apple_passes SET layout_version = $2 WHERE id = $1", [apple.passId, APPLE_PASS_LAYOUT_VERSION - 1]);
       await admin.query("UPDATE app.google_passes SET layout_version = 1 WHERE id = $1", [google.passId]);

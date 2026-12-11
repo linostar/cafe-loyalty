@@ -54,6 +54,11 @@ export interface JobQueueOptions {
   maxConnections: number;
   /** The server only sends jobs: no maintenance, no schedules (the worker runs those). */
   sendOnly?: boolean;
+  /**
+   * false: this instance fires no schedule (pg-boss's timekeeper stays off: no cron reading, no forwarding of scheduled
+   * runs), though schedule() still stores one. For tests that queue a scheduled job by hand.
+   */
+  schedule?: false;
 }
 
 /**
@@ -72,7 +77,7 @@ export function createJobQueue(connectionString: string, logger: Pick<Logger, "e
     reindex: false,
     persistQueueStats: false,
     persistWarnings: false,
-    ...(options.sendOnly === true ? { supervise: false, schedule: false } : {}),
+    ...(options.sendOnly === true ? { supervise: false, schedule: false } : options.schedule === false ? { schedule: false } : {}),
     // Like the app's pool (database.ts): no statement, and no transaction left open, runs unbounded.
     options: `-c statement_timeout=${String(JOB_STATEMENT_TIMEOUT_MS)} -c idle_in_transaction_session_timeout=${String(3 * JOB_STATEMENT_TIMEOUT_MS)}`,
   });
