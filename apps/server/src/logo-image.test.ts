@@ -35,7 +35,7 @@ describe("a café logo", () => {
   });
 
   it("takes a JPEG, keeps a small logo small on Apple, and drops the upload's metadata", async () => {
-    const jpeg = await picture(100, 100).jpeg().withMetadata({ exif: { IFD0: { Copyright: "Fake test metadata" } } }).toBuffer();
+    const jpeg = await picture(100, 100).jpeg().withExif({ IFD0: { Copyright: "Fake test metadata" } }).toBuffer();
     expect((await sharp(jpeg).metadata()).exif).toBeDefined();
     const logo = await processLogo(jpeg.toString("base64"));
     // Never enlarged past the upload: 100x100 fits 50 points high at 1x, then stays 100 pixels.

@@ -55,8 +55,8 @@ export type VisitItem = z.output<typeof visitItemSchema>;
 /** One line of a version 2 visit: as version 1, plus the campaign that discounted it and its discount per unit (AC 35). */
 export const visitLineSchema = visitItemSchema
   .extend({ campaignId: idSchema.nullable(), unitDiscountCents: centsSchema })
-  .refine((line) => line.unitDiscountCents <= line.unitPriceCents, { path: ["unitDiscountCents"], message: apiText("The discount is more than the price.") })
-  .refine((line) => line.campaignId !== null || line.unitDiscountCents === 0, { path: ["campaignId"], message: apiText("A discount needs its campaign.") });
+  .refine((line) => line.unitDiscountCents <= line.unitPriceCents, { path: ["unitDiscountCents"], error: apiText("The discount is more than the price.") })
+  .refine((line) => line.campaignId !== null || line.unitDiscountCents === 0, { path: ["campaignId"], error: apiText("A discount needs its campaign.") });
 
 export type VisitLine = z.output<typeof visitLineSchema>;
 
@@ -118,7 +118,7 @@ export const visitRecordedV2PayloadSchema = z
 /** A version 3 line: as version 2, and a discount without a campaign is the card's win-back offer's (AC 36). */
 const visitLineV3Schema = visitItemSchema
   .extend({ campaignId: idSchema.nullable(), unitDiscountCents: centsSchema })
-  .refine((line) => line.unitDiscountCents <= line.unitPriceCents, { path: ["unitDiscountCents"], message: apiText("The discount is more than the price.") });
+  .refine((line) => line.unitDiscountCents <= line.unitPriceCents, { path: ["unitDiscountCents"], error: apiText("The discount is more than the price.") });
 
 /**
  * Payload of `visit.recorded`, schema version 3 (AC 36): as version 2, and `winBack` says the barista applied the
