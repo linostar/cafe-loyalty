@@ -12,6 +12,11 @@ const SENT = { id: "8b2d2b63-8d66-4b1f-8b6f-1e5d2c3b4a51", text: "Closed on Frid
 const PAGE = { items: [SENT], total: 1, page: 1, pageSize: 20, audience: 14, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null };
 // December 10 is taken: the next send day opens at the café's midnight, 00:00 on December 11 in Beirut (UTC+2).
 const TAKEN = { ...PAGE, blocked: "sent_for_day", nextSendAt: "2026-12-10T22:00:00.000Z" };
+// The answer to an accepted send, as the server builds it in the send's own transaction: the new message first, waiting
+// (no worker has sent it yet), so the page keeps its "being sent" notice until a reload shows it sent.
+const SENT_NOW = { ...TAKEN, total: 2, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sendDay: "2026-12-10", sentAt: null, recipients: null, notified: null }, SENT] };
+// The same for a past message sent again: a new waiting copy of its text.
+const RESENT_NOW = { ...TAKEN, total: 2, items: [{ ...SENT, id: "7a1d1a52-7c55-4a0e-9a5e-0d4c1b2a3f88", state: "waiting", sendDay: "2026-12-10", sentAt: null, recipients: null, notified: null }, SENT] };
 
 /** Answers each request with `answer(path, method)`: a POST with status 201, as the API does. */
 function stubApi(answer: (path: string, method: string) => unknown) {
@@ -71,7 +76,7 @@ describe("NotificationsPage", () => {
   });
 
   it("counts an emoji as one character, as the server does, and sends 150 of them", async () => {
-    const fetch = stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    const fetch = stubApi((_path, method) => (method === "POST" ? SENT_NOW : PAGE));
     render(<NotificationsPage />);
     const box = await screen.findByRole("textbox", { name: "Message" });
     const text = "😀".repeat(150);
@@ -117,7 +122,7 @@ describe("NotificationsPage", () => {
   });
 
   it("asks before leaving with a message typed and not sent, and stops asking once it is sent", async () => {
-    stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    stubApi((_path, method) => (method === "POST" ? SENT_NOW : PAGE));
     render(<NotificationsPage />);
     const box = await screen.findByRole("textbox", { name: "Message" });
     expect(leavingAsks()).toBe(false);
@@ -149,14 +154,14 @@ describe("NotificationsPage", () => {
       expect(box).toHaveAttribute("readonly");
     });
     await act(async () => {
-      answerPost(respond(TAKEN, 201));
+      answerPost(respond(SENT_NOW, 201));
       await Promise.resolve();
     });
     expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
   });
 
   it("drops a typed draft when a past message is sent again, as the day's one message is then used", async () => {
-    stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    stubApi((_path, method) => (method === "POST" ? RESENT_NOW : PAGE));
     render(<NotificationsPage />);
     fireEvent.input(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "A draft" } });
     expect(leavingAsks()).toBe(true);
@@ -185,7 +190,7 @@ describe("NotificationsPage", () => {
   });
 
   it("lists a past message with its state and counts, and sends it again after a confirmation", async () => {
-    const fetch = stubApi((_path, method) => (method === "POST" ? TAKEN : PAGE));
+    const fetch = stubApi((_path, method) => (method === "POST" ? RESENT_NOW : PAGE));
     render(<NotificationsPage />);
     const row = within(await screen.findByRole("row", { name: /Closed on Friday/ }));
     expect(row.getByText("Sent")).toBeInTheDocument();
