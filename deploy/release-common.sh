@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Shared by deploy.sh and rollback.sh, which source it (README, Deploying); it does nothing on its own. An environment's
+# Shared by deploy.sh, rollback.sh and pg-upgrade.sh, which source it (README, Deploying); it does nothing on its own. An environment's
 # releases are recorded in /srv/cafe-loyalty/<environment>/releases.log, one line each: time (UTC), what happened
 # (deploy, rollback, fallback: now running; failed: refused or not ready), commit and image digest.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-  echo "release-common.sh is part of deploy.sh and rollback.sh; run one of those." >&2
+  echo "release-common.sh is part of deploy.sh, rollback.sh and pg-upgrade.sh; run one of those." >&2
   exit 1
 fi
 
@@ -48,7 +48,7 @@ load_environment() {
   trap '' HUP PIPE
   touch "$dir/release-output.log" && chmod 0600 "$dir/release-output.log"
   exec > >(tee -p -a "$dir/release-output.log") 2>&1
-  # One deploy or rollback of an environment at a time.
+  # One deploy, rollback or PostgreSQL upgrade of an environment at a time.
   exec 8>"$dir/.release.lock"
   flock -w 600 8 || fail "another deploy or rollback of $env is still running."
   echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) $SCRIPT.sh $env"
@@ -59,6 +59,49 @@ compose() {
   local image=$1
   shift
   APP_IMAGE=$image docker compose --project-directory "$dir" -f "$COMPOSE_FILE" "$@"
+}
+
+# Reads the environment's database volume with the Compose file's PostgreSQL image (image $1 is APP_IMAGE): sets
+# pg_major (that image's major version), pg_active (the major versions whose data is in use: <major>/docker), pg_aside
+# (those whose data pg-upgrade.sh renamed: <major>/docker-before-upgrade), both space separated, and pg_upgraded (yes
+# when pg-upgrade.sh finished moving the data to pg_major). Each major version keeps its data in its own directory of
+# the volume, and a new major version's image refuses to start while another one's <major>/docker is there.
+read_postgres_volume() {
+  local lines
+  # shellcheck disable=SC2016 # The container's shell expands these.
+  lines=$(compose "$1" run --rm --no-deps -T --entrypoint sh postgres -c '
+    echo "$PG_MAJOR"
+    if [ -e "/var/lib/postgresql/$PG_MAJOR/.upgraded" ]; then echo yes; else echo no; fi
+    for found in /var/lib/postgresql/*/docker/PG_VERSION; do if [ -f "$found" ]; then printf "active "; cat "$found" || exit 1; fi; done
+    for found in /var/lib/postgresql/*/docker-before-upgrade/PG_VERSION; do if [ -f "$found" ]; then printf "aside "; cat "$found" || exit 1; fi; done' </dev/null) ||
+    fail "cannot read the $env database volume."
+  pg_major=$(sed -n 1p <<<"$lines")
+  pg_upgraded=$(sed -n 2p <<<"$lines")
+  pg_active=$(sed -n 's/^active //p' <<<"$lines" | sort -un | tr '\n' ' ' | sed 's/ $//')
+  pg_aside=$(sed -n 's/^aside //p' <<<"$lines" | sort -un | tr '\n' ' ' | sed 's/ $//')
+  [[ $pg_major =~ ^[0-9]+$ && $pg_upgraded =~ ^(yes|no)$ && "$pg_active " =~ ^([0-9]+\ )*\ ?$ && "$pg_aside " =~ ^([0-9]+\ )*\ ?$ &&
+    $(sed -n '3,$p' <<<"$lines" | grep -cvE '^(active|aside) [0-9]+$') -eq 0 ]] || fail "cannot read the $env database volume (got: $lines)."
+}
+
+# The major versions in use in the volume other than pg_major, space separated.
+other_majors() { tr ' ' '\n' <<<"$pg_active" | grep -vx -e "$pg_major" -e '' | tr '\n' ' ' | sed 's/ $//' || true; }
+
+# Refuses (before anything changes) to start the Compose file's PostgreSQL on a volume whose data in use is another
+# major version's (the new version would not start, and the deploy would have stopped the old one), or whose upgrade to
+# it did not finish (renamed data, no marker: the new version's database may be incomplete). A marker left by an earlier
+# upgrade never accepts another version's data in use.
+check_postgres_volume() {
+  # Before the first deploy there is nothing to lose, and reading would make the volume (backup.sh skips the
+  # environment only while there is none).
+  local volumes other
+  volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=pgdata) ||
+    fail "cannot list the $env database volume, so nothing was deployed."
+  [[ -n $volumes ]] || return 0
+  read_postgres_volume "$1"
+  other=$(other_majors)
+  [[ -n $other || (-n $pg_aside && $pg_upgraded != yes) ]] || return 0
+  [[ -n $other ]] || fail "the upgrade of the $env database to PostgreSQL $pg_major did not finish (PostgreSQL $pg_aside data renamed, no marker), so nothing was deployed: see README, Upgrading PostgreSQL."
+  fail "the $env database is PostgreSQL $other data and the Compose file runs PostgreSQL $pg_major, which does not start on it, so nothing was deployed: run /opt/$APP/bin/pg-upgrade.sh $env first (README, Upgrading PostgreSQL)."
 }
 
 record() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $1 $2 $3" >>"$releases"; }

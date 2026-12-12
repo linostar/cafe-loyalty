@@ -8,7 +8,9 @@
 # one the running release is not yet at or after and one it is. Checks the pre-deploy backup, the migrations, readiness
 # and downtime, the web switch after readiness, the fallbacks of deploy and rollback, a run outliving its session, the
 # release records and pruning, rollbacks to any recorded release on the expanded schema (the previous image serving
-# requests), the contract gates, the keys and argument checks. Fake data only.
+# requests), the contract gates, the keys and argument checks. The first release runs on the previous PostgreSQL major
+# version, then pg-upgrade.sh moves its database to the Compose file's (a deploy is refused before), once failing and
+# going back. Fake data only.
 set -euo pipefail
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -18,6 +20,8 @@ readonly NAME=cafe-loyalty-deploy-test-$$
 readonly PROJECT=$NAME-staging
 readonly REGISTRY_IMAGE=registry:3@sha256:ddf754342cfc8acc51a56d5d0ab6af06826461864460636d8bd5c546dab2a7b8
 readonly ENV_DIR=/srv/cafe-loyalty/staging
+# The PostgreSQL major version before deploy/compose.yaml's, which pg-upgrade.sh moves from.
+readonly OLD_POSTGRES=postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
 WORK=$(mktemp -d)
 readonly WORK
 
@@ -135,7 +139,8 @@ vps "set -e
   PRODUCTION_DEPLOY_SSH_PUBLIC_KEY=\$(cat /root/production-key.pub) STAGING_DEPLOY_SSH_PUBLIC_KEY=\$(cat /root/staging-key.pub) \
     bash /deploy/provision.sh authorized-keys >/etc/ssh/authorized_keys/deploy
   for script in /deploy/*.sh; do [[ \$script == */provision.sh ]] || install -m 0755 \$script /opt/cafe-loyalty/bin/; done
-  install -m 0644 /deploy/compose.yaml /opt/cafe-loyalty/compose.yaml
+  sed 's|image: postgres:[^ ]*|image: $OLD_POSTGRES|' /deploy/compose.yaml >/opt/cafe-loyalty/compose.yaml
+  chmod 0644 /opt/cafe-loyalty/compose.yaml
   IMAGE_REPOSITORY=$REPO bash /deploy/provision.sh deploy-conf /etc/cafe-loyalty >/dev/null
   printf '%s\n' COMPOSE_PROJECT_NAME=$PROJECT PROXY_PORT=$proxy_port >$ENV_DIR/.env
   PRODUCTION_DASHBOARD_DOMAIN=dashboard.example.test PRODUCTION_COUNTER_DOMAIN=counter.example.test \
@@ -160,6 +165,9 @@ remote() {
 records() { vps "tail -n $1 $ENV_DIR/releases.log | awk '{ print \$2, \$3 }' | tr '\n' ' '"; }
 rollback() { run "/opt/cafe-loyalty/bin/rollback.sh staging $*"; }
 migrations() { sql "SELECT count(*) FROM meta.schema_migrations"; }
+pg_major() { docker exec "$(container_of postgres)" sh -c 'echo "$PG_MAJOR"'; }
+upgrade() { run "RELEASE_READY_TIMEOUT=20 /opt/cafe-loyalty/bin/pg-upgrade.sh staging"; }
+volume_majors() { docker run --rm -v "${PROJECT}_pgdata:/v:ro" --entrypoint ls "$OLD_POSTGRES" /v | tr '\n' ' '; }
 
 run "/opt/cafe-loyalty/bin/deploy.sh prod $commit_a $digest_a"
 check "a usage error for an unknown environment" "$status" 1
@@ -248,10 +256,44 @@ check "the run's output is kept on the VPS" "$(vps "grep -c 'staging runs $commi
 check "and readable by root only" "$(vps "stat -c %a $ENV_DIR/release-output.log")" 600
 sql "INSERT INTO app.cafes (name) VALUES ('Deploy Test Cafe')"
 
+# provision.sh installs a Compose file with a new PostgreSQL major version.
+check "the first release runs on the previous PostgreSQL major version" "$(pg_major)" 18
+new_major=$(sed -n 's/.*image: postgres:\([0-9]*\)-.*/\1/p' "$DEPLOY_DIR/compose.yaml")
+vps "install -m 0644 /deploy/compose.yaml /opt/cafe-loyalty/compose.yaml"
+deploy "$commit_b" "$digest_b"
+check "a deploy on the new major version is refused before the upgrade" "$status" 1
+check "the refusal says to upgrade first" "$(said "run /opt/cafe-loyalty/bin/pg-upgrade.sh staging first")" said
+check "and changes nothing" "$(running_image) $(pg_major)" "$REPO@$digest_a 18"
+# A membership the release's bootstrap refuses, carried over by the backup's roles: the upgrade fails after the old
+# version stopped.
+sql "GRANT cl_owner TO cafe_loyalty_app"
+upgrade
+check "an upgrade whose bootstrap fails fails" "$status" 1
+check "it says the environment is back as before" "$(said "the database bootstrap failed, so staging is back on PostgreSQL 18")" said
+check "the old version runs again" "$(pg_major)" 18
+check "with its data" "$(sql 'SELECT count(*) FROM app.cafes')" 1
+check "the new version's directory is removed" "$(volume_majors)" "18 "
+check "the release runs again" "$(running_image)" "$REPO@$digest_a"
+check "and is ready" "$(http_status "http://127.0.0.1:$proxy_port/health/ready")" 200
+sql "REVOKE cl_owner FROM cafe_loyalty_app"
+upgrade
+check "the upgrade succeeds" "$status" 0
+[[ $status -eq 0 ]] || show
+check "the database runs on the new major version" "$(pg_major)" "$new_major"
+check "with the data" "$(sql 'SELECT count(*) FROM app.cafes')" 1
+check "and every migration" "$(migrations)" "$count"
+check "the old version's data stays until removed by hand" "$(volume_majors)" "18 $new_major "
+check "the release runs again" "$(running_image)" "$REPO@$digest_a"
+check "and is ready" "$(http_status "http://127.0.0.1:$proxy_port/health/ready")" 200
+check "its API answers from the database, with the app role's password" "$(http_status -X POST -H 'content-type: application/json' \
+  -d '{"email":"nobody@example.test","password":"not-the-password"}' "http://127.0.0.1:$proxy_port/api/auth/login")" 401
+upgrade
+check "a second upgrade does nothing" "$status $(said "on PostgreSQL $new_major already")" "0 said"
+
 deploy "$commit_b" "$digest_b"
 check "a deploy with an expand migration succeeds" "$status" 0
 [[ $status -eq 0 ]] || show
-check "it takes an encrypted pre-deploy backup first" "$(vps 'ls /offsite/staging/predeploy | grep -c "predeploy.tar.age$"')" 1
+check "it takes an encrypted pre-deploy backup first (after the two upgrades' ones)" "$(vps 'ls /offsite/staging/predeploy | grep -c "predeploy.tar.age$"')" 3
 check "it applies the expand migration" "$(migrations)" $((count + 1))
 check "the server runs the new release" "$(running_image)" "$REPO@$digest_b"
 check "the web builds switch to the new release" "$(web_release)" "releases/$commit_b/dashboard releases/$commit_b/counter "
