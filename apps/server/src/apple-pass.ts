@@ -100,7 +100,10 @@ const icons = (background: string) => {
   return { "icon.png": solidPng(29, fill), "icon@2x.png": solidPng(58, fill), "icon@3x.png": solidPng(87, fill) };
 };
 
-/** A value for a pass.strings file, which passkit-generator writes between quotes as given. */
+/**
+ * A value for a pass.strings file, fully escaped: backslashes, quotes and newlines. passkit-generator 3.7.1 and later
+ * escape a quote only when an even number of backslashes comes before it, so they leave these quotes alone.
+ */
 const stringsValue = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 
 /**
