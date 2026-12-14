@@ -227,7 +227,7 @@ main {
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
   font-size: var(--text-xl);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 /* Home: who is signed in, then the order and the reward. */
@@ -334,7 +334,7 @@ main {
 
 .count-chosen {
   color: var(--color-accent-strong);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 /* The order: what needs filling in (offers, the mobile number), then the action bar with the total, card and record. */
@@ -358,7 +358,7 @@ main {
 .total {
   font-size: var(--text-xl);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 .card-choice {
@@ -420,7 +420,7 @@ main {
   background: var(--color-success-soft);
   color: var(--color-success);
   font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 .saved:not(:empty)::before {
@@ -445,7 +445,7 @@ main {
   margin: 0;
   color: var(--color-accent-strong);
   font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 .switch-confirm {
@@ -528,7 +528,7 @@ main {
     border-end-start-radius: var(--radius-lg);
     border-end-end-radius: var(--radius-lg);
     background: var(--color-surface);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow-md);
   }
 }
 

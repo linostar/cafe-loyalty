@@ -31,7 +31,7 @@ h3,
 h4 {
   margin-block: 0 var(--space-3);
   line-height: var(--leading-tight);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   color: var(--color-text);
 }
 
@@ -366,7 +366,7 @@ button[aria-disabled="true"] {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 /*
