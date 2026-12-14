@@ -41,7 +41,7 @@
   gap: var(--space-2);
   color: var(--color-on-espresso);
   font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   text-decoration: none;
 }
 
@@ -142,13 +142,13 @@
   border-radius: var(--radius-lg);
   background: var(--color-espresso);
   color: var(--color-on-espresso);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-md);
 }
 
 .sample-card .card-name {
   margin-block-end: var(--space-4);
   font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 .sample-stamps {
@@ -231,7 +231,7 @@
   border-radius: 50%;
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 /* The pilot form */
@@ -241,7 +241,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .pilot-form .field {

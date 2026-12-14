@@ -136,7 +136,7 @@
 .nav-more.is-current {
   background: var(--color-accent-soft);
   color: var(--color-accent-strong);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 0.3em;
@@ -155,7 +155,7 @@
   background: var(--color-accent);
   color: var(--color-on-accent);
   font-size: var(--text-xs);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   text-decoration: none;
 }
 
@@ -275,7 +275,7 @@
 .auth-layout .brand img {
   inline-size: 3.5rem;
   block-size: 3.5rem;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .auth-layout .brand h1 {
@@ -779,7 +779,7 @@ form > .actions {
 .stats .stat-value {
   color: var(--color-text);
   font-size: var(--text-2xl);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 

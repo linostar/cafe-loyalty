@@ -6,15 +6,15 @@ describe("selfHostedFonts", () => {
   it("serves every face of fonts.css from the prefix, each with its unicode range and a swap display", () => {
     const { css, files } = selfHostedFonts("/assets/fonts/");
     const faces = css.split("@font-face").slice(1);
-    // Three weights, each in several subsets.
-    expect(faces.length).toBeGreaterThanOrEqual(6);
+    // Two weights, each in several subsets.
+    expect(faces.length).toBeGreaterThanOrEqual(4);
     for (const face of faces) {
       expect(face).toContain("font-family: 'IBM Plex Sans Arabic'");
       expect(face).toContain("font-display: swap");
       expect(face).toMatch(/unicode-range: U\+/);
     }
     expect(css).not.toContain("./files/");
-    for (const weight of [400, 600, 700]) {
+    for (const weight of [400, 600]) {
       for (const subset of ["arabic", "latin"]) {
         const file = `ibm-plex-sans-arabic-${subset}-${String(weight)}-normal.woff2`;
         expect(css).toContain(`url(/assets/fonts/${file})`);

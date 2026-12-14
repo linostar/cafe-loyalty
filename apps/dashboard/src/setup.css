@@ -29,7 +29,7 @@
 
 .print-cafe {
   font-size: var(--text-2xl);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 
 .print-title {
