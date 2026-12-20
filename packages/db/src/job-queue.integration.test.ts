@@ -34,9 +34,9 @@ async function startFailure(connectionString: string): Promise<unknown> {
 
 describe("startJobQueue", () => {
   it("refuses an older pg-boss schema, which the server runs without, runs on a newer one, and tells the refusal from any other failure", async () => {
-    // A schema older than this release's (49, migration 0050), as before a later migration ran: refused (pg-boss 12.41
-    // refuses only an older schema). Then a newer one, as after a later release's upgrade with this release rolled
-    // back: pg-boss 12.41 runs on it (with a warning), so the job queue keeps working. Then back to this release's.
+    // A schema older than this release's (49, migration 0050), as before a later migration ran: refused (pg-boss, from
+    // 12.41, refuses only an older schema). Then a newer one, as after a later release's upgrade with this release rolled
+    // back: pg-boss (from 12.41) runs on it (with a warning), so the job queue keeps working. Then back to this release's.
     await admin.query("UPDATE pgboss.version SET version = '48'");
     try {
       expect(isJobQueueVersionMismatch(await startFailure(db.appUrl))).toBe(true);

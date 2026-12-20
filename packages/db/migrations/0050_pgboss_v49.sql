@@ -5,9 +5,10 @@
 -- table; the same index, which pg-boss builds CONCURRENTLY afterwards (impossible inside a transaction), is built here
 -- on job_common through pgboss.job_table_run as 0026 built its indexes: job_common holds only the few jobs this
 -- service keeps, so the short lock is harmless. CREATE OR REPLACE keeps 0007's grants on the function.
--- A release from before pg-boss 12.42 refuses this version: its worker runs without the queue and so does its server
+-- A release from before pg-boss 12.41 refuses this version: its worker runs without the queue and so does its server
 -- (README, Job queue), so a rollback past it still serves; stamps are recorded and pass updates wait for a worker of
--- the matching release.
+-- the matching release. A 12.41 release (migration 0049) runs on it with pg-boss's warning, so a rollback to it keeps
+-- the queue.
 
     CREATE OR REPLACE FUNCTION pgboss.create_queue(queue_name text, options jsonb)
     RETURNS VOID AS
