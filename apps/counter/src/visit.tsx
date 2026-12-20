@@ -517,7 +517,7 @@ function VisitForm({ device, barista, catalog, online, scanner, onScanner, onBus
 
   const typedPhone = phone === "" ? null : normalizePhoneInput(phone);
   /** The answer to a reward given from this form, for the card scanned now. */
-  const shownNote = rewardNote !== null && rewardNote.cardQr === scanned ? rewardNote : null;
+  const shownNote = rewardNote?.cardQr === scanned ? rewardNote : null;
   /** The reward offered for the card scanned now, by name, if its check said it is ready (K6). */
   const rewardShown =
     scanned !== null && rewardReady === scanned && catalog.program !== null
@@ -783,7 +783,7 @@ function VisitForm({ device, barista, catalog, online, scanner, onScanner, onBus
               </button>
             ) : (
               <p>
-                {holder !== null && holder.cardQr === scanned ? t("Card of {name}.", { name: holder.name }) : t("Card scanned.")}{" "}
+                {holder?.cardQr === scanned ? t("Card of {name}.", { name: holder.name }) : t("Card scanned.")}{" "}
                 <button
                   type="button"
                   onClick={() => {
