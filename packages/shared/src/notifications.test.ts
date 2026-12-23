@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { notificationCreateSchema, notificationsQuerySchema } from "./notifications.js";
+import { API_MESSAGES_AR } from "./api-messages.js";
+import { NOTIFICATIONS_PER_DAY, notificationCreateSchema, notificationsQuerySchema } from "./notifications.js";
+
+describe("NOTIFICATIONS_PER_DAY", () => {
+  it("is the 2 that the texts and the database say", () => {
+    // Changing it means changing the API refusal and the dashboard texts (and their Arabic, which says رسالتين), and a
+    // migration for the CHECK on cafe_messages.day_slot (0051): only then change this test.
+    expect(NOTIFICATIONS_PER_DAY).toBe(2);
+    expect(Object.keys(API_MESSAGES_AR)).toContain("You already sent 2 messages for that day. You can send up to 2 messages a day.");
+  });
+});
 
 describe("notificationCreateSchema", () => {
   it("takes 1 to 150 characters after trimming", () => {

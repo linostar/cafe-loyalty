@@ -8,7 +8,7 @@ export const NOTIFICATION_MAX_LENGTH = 150;
 /**
  * The most messages a café can send for one send day (its local date), and the most lock-screen notifications a card gets
  * in one from messages, campaigns and welcome-back offers together (AC 14). The texts that say "2" and the CHECK on
- * cafe_messages.day_slot (migration 0051) hold the same number.
+ * cafe_messages.day_slot (migration 0051) hold the same number; notifications.test.ts fails when this one changes alone.
  */
 export const NOTIFICATIONS_PER_DAY = 2;
 

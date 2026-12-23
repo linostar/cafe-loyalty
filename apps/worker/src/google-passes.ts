@@ -176,8 +176,9 @@ export async function writeGooglePass(
     throw error;
   }
   logger.info({ result, notified: notify || notifyMessage }, "google pass written");
-  if (notify && messageDue && result === "updated") {
-    // The offer is recorded as told now, so this second write notifies for the message, and there is no third.
+  if (notify && messageDue && result !== "missing") {
+    // The offer is recorded as told now, so this second write notifies for the message, and there is no third. Also after
+    // "created": the object exists now, and the pass row is older than the message.
     return writeGooglePass(db, wallet, settings, logger, job);
   }
   return { result };

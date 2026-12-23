@@ -8,10 +8,11 @@ export interface CardMessage {
   body: string;
   /** card_messages.created_at: "the send". */
   sentAt: Date;
-  /** The send's date in the café's time zone (YYYY-MM-DD). */
+  /** The date the card got it (its card_messages row) in the café's time zone (YYYY-MM-DD). */
   sentDay: string;
   /**
-   * The send's time in the café's time zone (HH:MM), only when the card got an earlier message that day, else null. It
+   * The time the card got it (its card_messages row, not the owner's send: for a large audience or a card opted in during
+   * the send it can be later, and differ between cards) in the café's time zone (HH:MM), only when the card got an earlier message that day, else null. It
    * makes the day's second message read differently from the first when the owner sends the same text again: Apple Wallet
    * notifies only when a field's value changes.
    */

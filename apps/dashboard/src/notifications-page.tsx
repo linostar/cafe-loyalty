@@ -68,6 +68,9 @@ const SEND_AGAIN_TO = {
 /** The list loads again this often while a message is unfinished or blocks the next one (see the page). */
 const REFRESH_MS = 60 * 1000;
 
+/** The first reload while the last message still going out hides the box: the worker normally finishes within seconds. Each next wait doubles, up to REFRESH_MS. */
+const GOING_OUT_FIRST_MS = 5 * 1000;
+
 const STATES = { waiting: "Waiting", sending: "Sending", sent: "Sent" } as const;
 
 /** `/notifications`: the owner's short messages to the customers' wallet cards, up to two a day, with the messages sent so far. */
@@ -134,10 +137,13 @@ export function NotificationsPage() {
 
   // What the list shows can change with no action of the owner: a message gets sent, and the café's midnight opens the
   // next send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about
-  // every minute while a message is unfinished or blocks the next one (no time is known then). A reload
+  // every minute while a message is unfinished; while one still going out hides the box, after 5 seconds, then 10, 20 and 40,
+  // then every minute (a worker outage). A reload
   // sets no loading state and replaces only the list, so the draft, the focus and the status regions stay as they are.
   const nextSendAt = data?.nextSendAt ?? null;
-  const unfinished = data !== null && (data.items.some((item) => item.state !== "sent") || (data.blocked === "sent_for_day" && data.nextSendAt === null));
+  const goingOut = data?.blocked === "sent_for_day" && data.nextSendAt === null;
+  const unfinished = data !== null && (goingOut || data.items.some((item) => item.state !== "sent"));
+  const goingOutReloads = useRef(0);
   useEffect(() => {
     const waits: number[] = [];
     if (nextSendAt !== null) {
@@ -147,6 +153,12 @@ export function NotificationsPage() {
     }
     if (unfinished) {
       waits.push(REFRESH_MS);
+    }
+    if (goingOut) {
+      waits.push(GOING_OUT_FIRST_MS * 2 ** goingOutReloads.current);
+      goingOutReloads.current += 1;
+    } else {
+      goingOutReloads.current = 0;
     }
     if (waits.length === 0) {
       return;
@@ -158,7 +170,7 @@ export function NotificationsPage() {
     return () => {
       clearTimeout(timer);
     };
-  }, [nextSendAt, unfinished, reloadKey]);
+  }, [nextSendAt, unfinished, goingOut, reloadKey]);
 
   // A draft the page no longer shows cannot be seen, changed or sent: the day's last message was taken (a past message
   // sent again, a send from another tab or phone). It is dropped, and with it the question before leaving (state set

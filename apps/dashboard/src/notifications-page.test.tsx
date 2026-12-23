@@ -218,7 +218,8 @@ describe("NotificationsPage", () => {
     expect(screen.getByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(leavingAsks()).toBe(false);
-    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    // The worker normally finishes within seconds: the page asks again after 5.
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
     expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("");
     expect(screen.getByRole("button", { name: "Send again: Hello" })).toBeInTheDocument();
     expect(leavingAsks()).toBe(false);
@@ -379,18 +380,25 @@ describe("NotificationsPage", () => {
     expect(screen.queryByText(/^You already sent 2 messages for /)).toBeNull();
   });
 
-  it("loads the list again every minute while a message still going out blocks with no time known", async () => {
+  it("loads the list again after 5 seconds, then 10, while a message still going out blocks with no time known", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let loads = 0;
     const fetch = stubApi(() => {
       loads += 1;
-      return loads === 1 ? { ...PAGE, blocked: "sent_for_day", nextSendAt: null } : PAGE;
+      return loads <= 2 ? { ...PAGE, blocked: "sent_for_day", nextSendAt: null } : PAGE;
     });
     render(<NotificationsPage />);
     expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(61_000));
-    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
     expect(fetch).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the list when a reload fails, says nothing, and stops reloading once the page is closed", async () => {
