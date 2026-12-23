@@ -254,6 +254,7 @@ export {
 } from "./card-colors.js";
 export {
   NOTIFICATIONS_PAGE_SIZE,
+  NOTIFICATIONS_PER_DAY,
   NOTIFICATION_MAX_LENGTH,
   cleanNotificationText,
   notificationCreateSchema,

@@ -1,5 +1,5 @@
 import { MESSAGES_QUEUE, sendInTransaction, withCafe, type Database, type PgBoss } from "@cafe-loyalty/db";
-import { ApiError, NOTIFICATIONS_PAGE_SIZE, apiText, notificationCreateSchema, notificationsQuerySchema, type Notification, type NotificationsPage } from "@cafe-loyalty/shared";
+import { ApiError, NOTIFICATIONS_PAGE_SIZE, NOTIFICATIONS_PER_DAY, apiText, notificationCreateSchema, notificationsQuerySchema, type Notification, type NotificationsPage } from "@cafe-loyalty/shared";
 import type { FastifyInstance } from "fastify";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
@@ -19,18 +19,20 @@ const idParams = z.object({ id: z.uuid(apiText("Use a message from the list.")) 
 const SEND_DAY = sql`(now() AT TIME ZONE time_zone)::date`;
 
 /**
- * Whether the café's messages leave no room for a new one on `sendDay` (YYYY-MM-DD): `taken` when one is for that day
- * or one of an earlier day is still unfinished, and `waiting` when only such an unfinished one blocks. A late message
- * (one the worker could not finish on its day) must finish first: the next one would replace it on the passes, and its
- * notifications would be lost.
+ * What the café's messages leave for a new one on `sendDay` (YYYY-MM-DD): how many are for that day (`sent`), `full` when
+ * that is all it can send for the day, and `waiting` when the day has room but a message, of that day or an earlier one,
+ * is still unfinished. That one must finish first: the next one would replace it on the passes, and its notifications
+ * would be lost.
  */
-async function dayTaken(trx: Transaction<Database>, sendDay: string): Promise<{ taken: boolean; waiting: boolean }> {
+async function dayRoom(trx: Transaction<Database>, sendDay: string): Promise<{ sent: number; full: boolean; waiting: boolean }> {
   const rows = await trx
     .selectFrom("cafe_messages")
-    .select(sql<boolean>`send_day = ${sendDay}::date`.as("same_day"))
+    .select([sql<boolean>`send_day = ${sendDay}::date`.as("same_day"), "finished_at"])
     .where(sql<boolean>`send_day = ${sendDay}::date OR finished_at IS NULL`)
     .execute();
-  return { taken: rows.length > 0, waiting: rows.length > 0 && !rows.some((row) => row.same_day) };
+  const sent = rows.filter((row) => row.same_day).length;
+  const full = sent >= NOTIFICATIONS_PER_DAY;
+  return { sent, full, waiting: !full && rows.some((row) => row.finished_at === null) };
 }
 
 /** A page of the café's messages, newest first, with the audience and whether and until when the owner cannot send. */
@@ -41,12 +43,12 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
       "plan",
       "time_zone",
       sql<string>`to_char(${SEND_DAY}, 'YYYY-MM-DD')`.as("send_day"),
-      // When the send day taken now is over: the café's next local midnight (00:00 of the next date), when the next send day opens.
+      // When today's send day is over: the café's next local midnight (00:00 of the next date), when the next send day opens.
       sql<Date>`((${SEND_DAY}) + 1 + time '00:00') AT TIME ZONE time_zone`.as("next_send_at"),
     ])
     .where("id", "=", cafeId)
     .executeTakeFirstOrThrow();
-  const { taken, waiting } = await dayTaken(trx, cafe.send_day);
+  const { full, waiting } = await dayRoom(trx, cafe.send_day);
   const total = await trx.selectFrom("cafe_messages").select(({ fn }) => fn.countAll<string>().as("count")).executeTakeFirstOrThrow();
   const audience = await trx.selectFrom("cards").select(({ fn }) => fn.countAll<string>().as("count")).where("offers_opt_in_at", "is not", null).executeTakeFirstOrThrow();
   const rows = await trx
@@ -65,7 +67,7 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
     .limit(NOTIFICATIONS_PAGE_SIZE)
     .offset((page - 1) * NOTIFICATIONS_PAGE_SIZE)
     .execute();
-  const blocked = cafe.plan === "suspended" ? "suspended" : taken ? "sent_for_day" : "none";
+  const blocked = cafe.plan === "suspended" ? "suspended" : full || waiting ? "sent_for_day" : "none";
   return {
     items: rows.map(
       (row): Notification => ({
@@ -84,20 +86,20 @@ async function notificationsPage(trx: Transaction<Database>, cafeId: string, pag
     audience: Number(audience.count),
     timeZone: cafe.time_zone,
     blocked,
-    // Null when an unfinished message of an earlier day blocks: the next send waits for it, not for a time.
+    // Null when only an unfinished message blocks: the next send waits for it, not for a time.
     nextSendAt: blocked === "sent_for_day" && !waiting ? cafe.next_send_at.toISOString() : null,
   };
 }
 
-/** The owner's push notifications (design 2026-12-10): a short message for the customers' passes, one a day, sent by the worker. */
+/** The owner's push notifications (design 2026-12-10): a short message for the customers' passes, up to NOTIFICATIONS_PER_DAY a day, sent by the worker. */
 export function notificationRoutes(app: FastifyInstance, options: NotificationRoutesOptions, done: (error?: Error) => void): void {
   const { db, jobs } = options;
 
   /**
    * Saves a message for the café's send day, new (`text`) or as a repeat of the café's message `resentFrom`, queues the
    * worker's job that sends it at once (in the same transaction, so the job exists exactly when the message does), and
-   * answers page 1. The café row is locked first, so two messages at once cannot both find the day free; the unique key
-   * stays as the database's own guard.
+   * answers page 1. The café row is locked first, so two messages at once cannot both find the same room in the day; the
+   * unique key on the day's slots stays as the database's own guard.
    */
   async function save(owner: { cafeId: string; ownerId: string }, source: { text: string } | { resentFrom: string }): Promise<NotificationsPage> {
     return withCafe(db, owner.cafeId, async (trx) => {
@@ -110,12 +112,12 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
       if (cafe.plan === "suspended") {
         throw new ApiError("CONFLICT", apiText("Your café's plan is suspended. You cannot send messages."));
       }
-      const { taken, waiting } = await dayTaken(trx, cafe.send_day);
+      const { sent, full, waiting } = await dayRoom(trx, cafe.send_day);
       if (waiting) {
         throw new ApiError("CONFLICT", apiText("Your last message is still going out. You can send the next one once it is sent."));
       }
-      if (taken) {
-        throw new ApiError("CONFLICT", apiText("You already sent a message for that day. You can send one message a day."));
+      if (full) {
+        throw new ApiError("CONFLICT", apiText("You already sent 2 messages for that day. You can send up to 2 messages a day."));
       }
       let body: string;
       let resentFrom: string | null = null;
@@ -132,7 +134,7 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
       }
       const { id } = await trx
         .insertInto("cafe_messages")
-        .values({ cafe_id: owner.cafeId, body, created_by: owner.ownerId, send_day: cafe.send_day, resent_from: resentFrom })
+        .values({ cafe_id: owner.cafeId, body, created_by: owner.ownerId, send_day: cafe.send_day, day_slot: sent + 1, resent_from: resentFrom })
         .returning("id")
         .executeTakeFirstOrThrow();
       // Never the text: the audit log holds no content the owner wrote.
@@ -147,8 +149,8 @@ export function notificationRoutes(app: FastifyInstance, options: NotificationRo
       });
       if (jobs !== undefined) {
         // The job sends this café's due messages only. No singletonKey: on this queue's standard policy a key is unique
-        // only with singletonSeconds, and a café needs no throttle: at most one 201 for each send day, and a refused send
-        // rolls back its job.
+        // only with singletonSeconds, and a café needs no throttle: at most NOTIFICATIONS_PER_DAY 201s for each send day, and a
+        // refused send rolls back its job.
         await sendInTransaction(jobs, trx, MESSAGES_QUEUE, { cafeId: owner.cafeId });
       }
       return notificationsPage(trx, owner.cafeId, 1);

@@ -1,6 +1,8 @@
 # Push notifications page: design
 
 > 2026-12-11: the 10:00 to 20:00 window below was removed by the product owner's decision: messages go out at once, at any hour, on the café's date of the send (README, Push notifications).
+>
+> 2026-12-23: a café can send two messages a day, and a card can get two lock-screen notifications a day, instead of one of each, by the product owner's decision (migration 0051; README, Push notifications). The text below describes the first version.
 
 Date: 2026-12-10. Status: waiting for approval.
 

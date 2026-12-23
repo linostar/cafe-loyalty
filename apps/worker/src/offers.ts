@@ -13,8 +13,9 @@ export const ANNOUNCE_BATCH = 500;
 
 /**
  * Announces each campaign whose window is open now (with ANNOUNCE_MIN_MINUTES_LEFT to go) to the cards opted in to
- * offers (AC 4), once per campaign and card, and to a card at most once a day in the café's time zone, so a card gets
- * at most one notifying pass update a day (AC 14); a card an owner's message notified that day is skipped too. The campaigns come from a function that runs as the owner role and
+ * offers (AC 4), once per campaign and card, and to a card at most once a day in the café's time zone (AC 14); a card
+ * given a welcome-back offer or notified by an owner's message that day is skipped too, so an announcement is always the
+ * card's first notification of its day. The campaigns come from a function that runs as the owner role and
  * returns ids only (migration 0013); each café's announcements are made inside withCafe, holding the café's row, so two
  * runs cannot both pass the daily cap. An announcement marks the card's passes changed (a trigger), and their updates
  * are queued in the same transaction.
@@ -58,7 +59,7 @@ export async function announceCampaigns(boss: PgBoss, db: Kysely<Database>, logg
                   ),
                 ),
               )
-              // A win-back offer given today counts against the same daily cap (AC 14, 36), and one still open keeps the
+              // A card given a win-back offer today is told of no campaign (AC 14, 36), and an offer still open keeps the
               // card's passes until used or expired: a campaign announced over it would hide it.
               .where((outer) =>
                 outer.not(
@@ -77,7 +78,7 @@ export async function announceCampaigns(boss: PgBoss, db: Kysely<Database>, logg
                   ),
                 ),
               )
-              // A message of the café's owner that notified the card today counts against the same cap (AC 14).
+              // Nor is a card that a message of the café's owner notified today (AC 14).
               .where((outer) =>
                 outer.not(
                   outer.exists(

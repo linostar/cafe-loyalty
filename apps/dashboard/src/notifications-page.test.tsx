@@ -10,13 +10,16 @@ function respond(body: unknown, status = 200): Response {
 // Fake messages for the test only.
 const SENT = { id: "8b2d2b63-8d66-4b1f-8b6f-1e5d2c3b4a51", text: "Closed on Friday", state: "sent", sendDay: "2026-12-09", sentAt: "2026-12-09T08:00:00.000Z", recipients: 12, notified: 9 };
 const PAGE = { items: [SENT], total: 1, page: 1, pageSize: 20, audience: 14, timeZone: "Asia/Beirut", blocked: "none", nextSendAt: null };
-// December 10 is taken: the next send day opens at the café's midnight, 00:00 on December 11 in Beirut (UTC+2).
+// December 10 has its two messages: the next send day opens at the café's midnight, 00:00 on December 11 in Beirut (UTC+2).
 const TAKEN = { ...PAGE, blocked: "sent_for_day", nextSendAt: "2026-12-10T22:00:00.000Z" };
 // The answer to an accepted send, as the server builds it in the send's own transaction: the new message first, waiting
 // (no worker has sent it yet), so the page keeps its "being sent" notice until a reload shows it sent.
 const SENT_NOW = { ...TAKEN, total: 2, items: [{ ...SENT, id: "9c3e3c74-9e77-4c2a-9c7a-2f6e3d4c5b64", text: "Hello", state: "waiting", sendDay: "2026-12-10", sentAt: null, recipients: null, notified: null }, SENT] };
 // The same for a past message sent again: a new waiting copy of its text.
 const RESENT_NOW = { ...TAKEN, total: 2, items: [{ ...SENT, id: "7a1d1a52-7c55-4a0e-9a5e-0d4c1b2a3f88", state: "waiting", sendDay: "2026-12-10", sentAt: null, recipients: null, notified: null }, SENT] };
+
+// The day's first message, not sent yet: the next one waits for it, not for a time.
+const FIRST_NOW = { ...SENT_NOW, nextSendAt: null };
 
 /** Answers each request with `answer(path, method)`: a POST with status 201, as the API does. */
 function stubApi(answer: (path: string, method: string) => unknown) {
@@ -53,8 +56,8 @@ describe("NotificationsPage", () => {
     // Messages go out at once, at any hour: the explanation names no delivery hours.
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "The message goes to customers who accepted offers and have your card in Apple Wallet or Google Wallet.",
-      "A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.",
-      "You can send one message a day.",
+      "A customer who already got 2 notifications today sees the message on the card, but gets no lock-screen notification.",
+      "You can send up to 2 messages a day. The card shows the newest one.",
     ]);
     // Twice the limit: maxlength counts UTF-16 units, an emoji two; the schema keeps the limit of 150.
     expect(box).toHaveAttribute("maxlength", "300");
@@ -160,7 +163,7 @@ describe("NotificationsPage", () => {
     expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
   });
 
-  it("drops a typed draft when a past message is sent again, as the day's one message is then used", async () => {
+  it("drops a typed draft when a past message is sent again as the day's last message", async () => {
     stubApi((_path, method) => (method === "POST" ? RESENT_NOW : PAGE));
     render(<NotificationsPage />);
     fireEvent.input(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "A draft" } });
@@ -176,15 +179,61 @@ describe("NotificationsPage", () => {
     });
   });
 
+  it("keeps a typed draft while a past message sent again is still going out, and shows it again once that one is sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let posted = false;
+    stubApi((_path, method) => {
+      if (method === "POST") {
+        posted = true;
+        return { ...RESENT_NOW, nextSendAt: null };
+      }
+      return posted ? { ...PAGE, total: 2, items: [{ ...RESENT_NOW.items[0], state: "sent", sentAt: "2026-12-10T10:00:00.000Z", recipients: 12, notified: 9 }, SENT] } : PAGE;
+    });
+    render(<NotificationsPage />);
+    fireEvent.input(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "A draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send again: Closed on Friday" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send again to 14 cards: Closed on Friday" }));
+    expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
+    expect(leavingAsks()).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("A draft");
+    expect(leavingAsks()).toBe(true);
+  });
+
+  it("offers an empty box again for the day's second message, once the first is sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let posted = false;
+    stubApi((_path, method) => {
+      if (method === "POST") {
+        posted = true;
+        return FIRST_NOW;
+      }
+      return posted ? { ...PAGE, total: 2, items: [{ ...FIRST_NOW.items[0], state: "sent", sentAt: "2026-12-10T10:00:00.000Z", recipients: 12, notified: 9 }, SENT] } : PAGE;
+    });
+    render(<NotificationsPage />);
+    fireEvent.input(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
+    expect(await screen.findByText("The message is being sent to your customers.")).toBeInTheDocument();
+    expect(screen.getByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(leavingAsks()).toBe(false);
+    // The worker normally finishes within seconds: the page asks again after 5.
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Send again: Hello" })).toBeInTheDocument();
+    expect(leavingAsks()).toBe(false);
+  });
+
   it("keeps asking before leaving when the send fails, as the message is still typed", async () => {
-    const refused = { code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day.", retryable: false };
+    const refused = { code: "CONFLICT", message: "You already sent 2 messages for that day. You can send up to 2 messages a day.", retryable: false };
     vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => Promise.resolve(init?.method === "POST" ? respond(refused, 409) : respond(PAGE))));
     render(<NotificationsPage />);
     const box = await screen.findByRole("textbox", { name: "Message" });
     fireEvent.input(box, { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, send to 14 cards" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("You already sent a message for that day.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("You already sent 2 messages for that day.");
     expect(box).toHaveValue("Hello");
     expect(leavingAsks()).toBe(true);
   });
@@ -211,7 +260,7 @@ describe("NotificationsPage", () => {
     expect(sent(fetch, 1)).toEqual({ path: `/api/notifications/${SENT.id}/resend`, method: "POST", body: "{}" });
   });
 
-  it("offers no Send and no Send again when a message is already sent for the day, and says when the next one can go", async () => {
+  it("offers no Send and no Send again when the day's two messages are sent, and says when the next one can go", async () => {
     stubApi(() => TAKEN);
     render(<NotificationsPage />);
     await screen.findByRole("heading", { name: "Sent messages" });
@@ -224,8 +273,8 @@ describe("NotificationsPage", () => {
     const day = dateFormat("en", { dateStyle: "medium", timeZone: "Asia/Beirut" });
     const dayTaken = day.format(new Date(Date.parse(TAKEN.nextSendAt) - 1));
     expect(dayTaken).not.toBe(day.format(new Date(TAKEN.nextSendAt)));
-    expect(screen.getByText(/^You already sent a message for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
-      `You already sent a message for ${dayTaken}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
+    expect(screen.getByText(/^You already sent 2 messages for .+\. You can send the next one from .+\.$/)).toHaveTextContent(
+      `You already sent 2 messages for ${dayTaken}. You can send the next one from ${dateFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" }).format(new Date(TAKEN.nextSendAt))}.`,
     );
   });
 
@@ -235,7 +284,7 @@ describe("NotificationsPage", () => {
     expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
-    expect(screen.queryByText(/^You already sent a message/)).toBeNull();
+    expect(screen.queryByText(/^You already sent/)).toBeNull();
   });
 
   it("says a suspended café cannot send", async () => {
@@ -320,7 +369,7 @@ describe("NotificationsPage", () => {
       return loads === 1 ? TAKEN : PAGE;
     });
     render(<NotificationsPage />);
-    await screen.findByText(/^You already sent a message for /);
+    await screen.findByText(/^You already sent 2 messages for /);
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     // The next send day opens at 22:00 UTC (midnight in Beirut), a minute from now: the reload comes a second after it.
     await act(() => vi.advanceTimersByTimeAsync(59_000));
@@ -328,21 +377,28 @@ describe("NotificationsPage", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText(/^You already sent a message for /)).toBeNull();
+    expect(screen.queryByText(/^You already sent 2 messages for /)).toBeNull();
   });
 
-  it("loads the list again every minute while an earlier day's message blocks with no time known", async () => {
+  it("loads the list again after 5 seconds, then 10, while a message still going out blocks with no time known", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let loads = 0;
     const fetch = stubApi(() => {
       loads += 1;
-      return loads === 1 ? { ...PAGE, blocked: "sent_for_day", nextSendAt: null } : PAGE;
+      return loads <= 2 ? { ...PAGE, blocked: "sent_for_day", nextSendAt: null } : PAGE;
     });
     render(<NotificationsPage />);
     expect(await screen.findByText("Your last message is still going out. You can send the next one once it is sent.")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(61_000));
-    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
     expect(fetch).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the list when a reload fails, says nothing, and stops reloading once the page is closed", async () => {

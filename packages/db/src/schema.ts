@@ -390,7 +390,7 @@ export interface CampaignAnnouncementsTable {
   announced_at: CreatedAt;
 }
 
-/** An owner's message to the customers' passes: one for each café and day, sent by the worker, which sets its result once, when done. */
+/** An owner's message to the customers' passes: at most two for each café and day, sent by the worker, which sets its result once, when done. */
 export interface CafeMessagesTable {
   id: ColumnType<string, string | undefined, never>;
   cafe_id: ColumnType<string, string, never>;
@@ -400,6 +400,8 @@ export interface CafeMessagesTable {
   created_at: CreatedAt;
   /** The café's local day it goes out on (select it with to_char(send_day, 'YYYY-MM-DD') where a string is needed). */
   send_day: ColumnType<string, string, never>;
+  /** Its place among the café's messages of that day, 1 or 2 (migration 0051). */
+  day_slot: ColumnType<number, number | undefined, never>;
   resent_from: ColumnType<string | null, string | null | undefined, never>;
   finished_at: ColumnType<Date | null, never, Date>;
   recipients: ColumnType<number | null, never, number>;
@@ -774,6 +776,7 @@ export const TABLE_COLUMNS = {
     "created_by",
     "created_at",
     "send_day",
+    "day_slot",
     "resent_from",
     "finished_at",
     "recipients",

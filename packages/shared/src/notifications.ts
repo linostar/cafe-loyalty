@@ -5,6 +5,13 @@ import { FORMAT_CHARACTERS } from "./holder-name.js";
 /** The longest message the owner can send; zod counts code points, as the database's char_length check does, so an emoji is one character in both. */
 export const NOTIFICATION_MAX_LENGTH = 150;
 
+/**
+ * The most messages a café can send for one send day (its local date), and the most lock-screen notifications a card gets
+ * in one from messages, campaigns and welcome-back offers together (AC 14). The texts that say "2" and the CHECK on
+ * cafe_messages.day_slot (migration 0051) hold the same number; notifications.test.ts fails when this one changes alone.
+ */
+export const NOTIFICATIONS_PER_DAY = 2;
+
 /** The Push notifications page lists this many messages a page, newest first. */
 export const NOTIFICATIONS_PAGE_SIZE = 20;
 
@@ -64,7 +71,8 @@ export const notificationsPageSchema = z.object({
   /**
    * When blocked is "sent_for_day": the start of the café's next day (00:00 café time, or the first local time of that
    * day where a clock change skips midnight), when the next send day opens. Null otherwise,
-   * and also when the block is an unfinished message of an earlier day: the next send waits until it is sent.
+   * and also when the block is only a message still going out, of today or an earlier day: the next send waits until it
+   * is sent.
    */
   nextSendAt: z.iso.datetime({ offset: false }).nullable(),
 });

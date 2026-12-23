@@ -21,7 +21,7 @@ export const FEEDBACK_BATCH = 500;
  * (held, discarded and card-gone ones aside) gets a feedback request once it is FEEDBACK_DELAY_HOURS old, until it is
  * FEEDBACK_MAX_AGE_HOURS old, unless the card got one in the last FEEDBACK_CARD_INTERVAL_HOURS. A request puts its
  * link on the card's passes (the insert trigger marks them; their updates are queued in the same transaction),
- * silently: AC 14's one notifying update a day is kept for offers.
+ * silently: AC 14's notifying updates are kept for offers and the owner's messages.
  */
 export async function requestFeedback(boss: PgBoss, db: Kysely<Database>, logger: Logger): Promise<{ cafes: number; requested: number }> {
   const { rows } = await boss.getDb().executeSql("SELECT cafe_id FROM app.cafes_for_feedback()");

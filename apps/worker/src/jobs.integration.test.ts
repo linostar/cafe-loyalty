@@ -6,6 +6,7 @@ import {
   GOOGLE_PASS_UPDATE_QUEUE,
   MESSAGES_QUEUE,
   createJobQueue,
+  loadCardMessage,
   loadCardOffer,
   startJobQueue,
   verifyCardQr,
@@ -934,6 +935,27 @@ describe("job queue", () => {
     expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
   });
 
+  it("notifies a Google pass again for the day's second message, once, also when it was sent while the first was being written", async () => {
+    const { cafeId, cardId, passId, messageId } = await messagedGooglePass();
+    const wallet = new FakeGoogleWallet();
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    await write();
+    const { rows } = await admin.query<{ id: string }>(
+      "INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day, day_slot) VALUES ($1, 'Closed on Friday', $2, current_date, 2) RETURNING id",
+      [cafeId, randomUUID()],
+    );
+    const second = rows[0]?.id ?? "missing";
+    // A millisecond after the first, so before the first's write was recorded.
+    await admin.query(
+      `INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify, created_at)
+       SELECT cafe_id, $2::uuid, card_id, true, created_at + interval '1 millisecond' FROM app.card_messages WHERE message_id = $1::uuid AND card_id = $3::uuid`,
+      [messageId, second, cardId],
+    );
+    await write();
+    await write();
+    expect(wallet.saved.map((save) => save.message?.id)).toEqual([`message-${messageId}`, `message-${second}`, undefined]);
+  });
+
   it("shows a message silently on a Google pass when the row does not notify, when the pass was saved after it, or when the Apple pass is on a device", async () => {
     const cases = [{ notify: false }, { savedAfter: true }, { appleOnDevice: true }];
     for (const options of cases) {
@@ -963,19 +985,25 @@ describe("job queue", () => {
   const messageNotifiedAt = async (passId: string) =>
     (await admin.query<{ message_notified_at: Date | null }>("SELECT message_notified_at FROM app.google_passes WHERE id = $1", [passId])).rows[0]?.message_notified_at;
 
-  it("lets an offer that notifies win over the message in the same Google write, so the card is told once that day (AC 14)", async () => {
+  it("tells a Google pass of an offer and a message that are both due in two writes, the offer first, and only once (AC 14)", async () => {
     const { cafeId, cardId, passId, messageId } = await messagedGooglePass();
     // A campaign announced to the card today, after its pass was saved: its write would notify too.
     const running = await campaign(cafeId, "Afternoon", 0, 1440);
     await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id, announced_at) VALUES ($1, $2, $3, now())", [cafeId, running, cardId]);
     const wallet = new FakeGoogleWallet();
-    await writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
-    expect(wallet.saved).toHaveLength(1);
+    const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
+    await write();
+    expect(wallet.saved).toHaveLength(2);
     expect(wallet.saved[0]?.message).toMatchObject({ id: `offer-${running}`, messageType: "TEXT_AND_NOTIFY" });
-    // Both show; only the offer notifies, and the message is not recorded as told, as it was not.
-    expect(wallet.saved[0]?.object.textModulesData.map((module) => module.id)).toEqual(expect.arrayContaining(["offer", "message"]));
-    expect(await messageNotifiedAt(passId)).toBeNull();
-    expect(JSON.stringify(wallet.saved[0]?.message)).not.toContain(messageId);
+    expect(wallet.saved[1]?.message).toMatchObject({ id: `message-${messageId}`, messageType: "TEXT_AND_NOTIFY" });
+    // Both show in each write.
+    for (const save of wallet.saved) {
+      expect(save.object.textModulesData.map((module) => module.id)).toEqual(expect.arrayContaining(["offer", "message"]));
+    }
+    expect(await messageNotifiedAt(passId)).not.toBeNull();
+    await write();
+    expect(wallet.saved).toHaveLength(3);
+    expect(wallet.saved[2]?.message).toBeUndefined();
   });
 
   it("writes an earlier epoch's Google pass INACTIVE with no message, and never notifies it of one", async () => {
@@ -1438,12 +1466,12 @@ describe("café messages", () => {
     await boss.stop();
   });
 
-  /** A waiting message whose send day is the café's today plus `days`. */
-  async function cafeMessage(cafeId: string, body: string, days = 0): Promise<string> {
+  /** A waiting message whose send day is the café's today plus `days`, the day's first or (`slot` 2) second. */
+  async function cafeMessage(cafeId: string, body: string, days = 0, slot = 1): Promise<string> {
     const { rows } = await admin.query<{ id: string }>(
-      `INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day)
-       SELECT $1::uuid, $2::text, gen_random_uuid(), (now() AT TIME ZONE time_zone)::date + $3::int FROM app.cafes WHERE id = $1::uuid RETURNING id`,
-      [cafeId, body, days],
+      `INSERT INTO app.cafe_messages (cafe_id, body, created_by, send_day, day_slot)
+       SELECT $1::uuid, $2::text, gen_random_uuid(), (now() AT TIME ZONE time_zone)::date + $3::int, $4::smallint FROM app.cafes WHERE id = $1::uuid RETURNING id`,
+      [cafeId, body, days, slot],
     );
     return rows[0]?.id ?? "missing";
   }
@@ -1511,30 +1539,64 @@ describe("café messages", () => {
     }
   });
 
-  it("does not notify a card that was told of a campaign, given a welcome-back offer or notified today (AC 14)", async () => {
+  it("notifies the same card for both of the café's messages of a day, once each", async () => {
+    const cafeId = await cafeAtHour(12, null);
+    const card = await offerCard(cafeId, { passes: true });
+    const first = await cafeMessage(cafeId, "Closed on Friday");
+    expect(await send()).toMatchObject({ messages: 1, cards: 1 });
+    const second = await cafeMessage(cafeId, "Closed on Friday", 0, 2);
+    expect(await send()).toMatchObject({ messages: 1, cards: 1 });
+    for (const id of [first, second]) {
+      expect(await rowsOf(id)).toEqual([{ card_id: card.cardId, notify: true }]);
+      expect(await messageRow(id)).toMatchObject({ recipients: 1, notified: 1 });
+    }
+    // What the card's passes show: the second, notifying, and with its time, as the text is the same.
+    const shown = await withCafe(db.app.db, cafeId, (trx) => loadCardMessage(trx, card.cardId));
+    expect(shown).toMatchObject({ messageId: second, mayNotify: true, sentTime: expect.stringMatching(/^\d\d:\d\d$/) as unknown });
+    expect(await send()).toMatchObject({ messages: 0, cards: 0 });
+  });
+
+  it("notifies a card twice a day at most, campaigns, welcome-back offers and messages together (AC 14)", async () => {
     const cafeId = await cafeAtHour(12);
     const running = await campaign(cafeId, "Morning", 0, 1440);
-    const x = await offerCard(cafeId);
-    const y = await offerCard(cafeId);
-    const w = await offerCard(cafeId);
-    const z = await offerCard(cafeId);
-    await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id) VALUES ($1, $2, $3)", [cafeId, running, x.cardId]);
+    // Told once today: x of a campaign, y of a welcome-back offer, w by a message; twice: u by two messages, v of a
+    // campaign and by a message; o twice, but a minute before the café's midnight; z not at all.
+    const [x, y, w, u, v, o, z] = [await offerCard(cafeId), await offerCard(cafeId), await offerCard(cafeId), await offerCard(cafeId), await offerCard(cafeId), await offerCard(cafeId), await offerCard(cafeId)];
+    for (const card of [x, v]) {
+      await admin.query("INSERT INTO app.campaign_announcements (cafe_id, campaign_id, card_id) VALUES ($1, $2, $3)", [cafeId, running, card.cardId]);
+    }
     await admin.query(
       `INSERT INTO app.card_lapses (cafe_id, card_id, last_visit_at, offered_at, discount_kind, discount_value, min_margin_percent, expires_at, closed_at)
        VALUES ($1, $2, now() - interval '40 days', now() - interval '1 minute', 'percent', 20, 30, now() + interval '14 days', now())`,
       [cafeId, y.cardId],
     );
-    // Notified earlier today by the message of the day before, which went out late and is done.
-    const earlier = await cafeMessage(cafeId, "Yesterday's", -1);
-    await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, true)", [cafeId, earlier, w.cardId]);
-    await admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE id = $1", [earlier]);
+    // Notified by the two messages of the day before, which went out late and are done.
+    const late = await cafeMessage(cafeId, "Yesterday's", -1);
+    const later = await cafeMessage(cafeId, "Yesterday's second", -1, 2);
+    const told = (messageId: string, card: { cardId: string }, at: string) =>
+      admin.query(
+        `INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify, created_at)
+         SELECT id, $2::uuid, $3::uuid, true, ${at} FROM app.cafes WHERE id = $1::uuid`,
+        [cafeId, messageId, card.cardId],
+      );
+    const beforeMidnight = "(date_trunc('day', now() AT TIME ZONE time_zone) AT TIME ZONE time_zone) - interval '1 minute'";
+    await told(late, w, "now()");
+    await told(late, u, "now()");
+    await told(later, u, "now()");
+    await told(late, v, "now()");
+    await told(late, o, beforeMidnight);
+    await told(later, o, beforeMidnight);
+    await admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [cafeId]);
     const messageId = await cafeMessage(cafeId, "Today's");
-    expect(await send()).toMatchObject({ messages: 1, cards: 4 });
+    expect(await send()).toMatchObject({ messages: 1, cards: 7 });
     expect(await rowsOf(messageId)).toEqual(
       byCard([
-        { card_id: x.cardId, notify: false },
-        { card_id: y.cardId, notify: false },
-        { card_id: w.cardId, notify: false },
+        { card_id: x.cardId, notify: true },
+        { card_id: y.cardId, notify: true },
+        { card_id: w.cardId, notify: true },
+        { card_id: u.cardId, notify: false },
+        { card_id: v.cardId, notify: false },
+        { card_id: o.cardId, notify: true },
         { card_id: z.cardId, notify: true },
       ]),
     );
