@@ -402,7 +402,7 @@ for (const { lang, locale } of LANGS) {
       test("Push notifications with today's message sent", async ({ page }, testInfo) => {
         await mockApi(page, NOTIFICATIONS_SENT);
         await page.goto("/notifications");
-        await expect(page.getByText(/^You already sent a message for |^سبق أن أرسلت رسالة ليوم /)).toBeVisible();
+        await expect(page.getByText(/^You already sent 2 messages for |^سبق أن أرسلت رسالتين ليوم /)).toBeVisible();
         await expect(page.getByRole("textbox", { name: /^Message$|^الرسالة$/ })).toHaveCount(0);
         await expect(sentMessages(page)).toHaveAttribute("tabindex", "0");
         await capture(page, testInfo, `dashboard-notifications-sent${suffix}`);

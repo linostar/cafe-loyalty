@@ -20,7 +20,7 @@ const CONTENT = {
   look: { colors: { background: "#1f5a85", foreground: "#ffffff", label: "#e5eff7" }, stampShape: "cup" as const, stampMaskHash: null },
 };
 
-const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
+const MESSAGE: CardMessage = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", sentTime: null, mayNotify: true };
 
 const OFFER: CardOffer = {
   kind: "campaign",
@@ -193,6 +193,13 @@ describe("Google Wallet objects", () => {
     expect(object.textModulesData.map((module) => module.id)).toEqual(["offer", "message", "reward", "about"]);
     expect(object.textModulesData[1]).toMatchObject({ header: "Message from the café", body: "December 10 · Closed on Friday" });
     expect(JSON.stringify(googleLoyaltyObject(ISSUER, { ...CONTENT, qr: null, message: MESSAGE }, PUBLIC_URL))).not.toContain("Closed on Friday");
+  });
+
+  it("adds the time to the card's second message of a day, so the same text sent again is a new value (Apple notifies only of a changed one)", () => {
+    const again = { ...MESSAGE, sentTime: "16:30" };
+    expect(messageText("en", again)).toBe("December 10, 16:30 · Closed on Friday");
+    expect(messageText("ar", again)).toBe(messageText("ar", MESSAGE).replace(" · ", "، 16:30 · "));
+    expect(messageText("ar", again)).toContain("16:30 · Closed on Friday");
   });
 
   it("announces a message with one notifying Google message, named by the message's id", () => {

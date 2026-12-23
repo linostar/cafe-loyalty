@@ -94,8 +94,12 @@ const clock = (minute: number): string => `${String(Math.floor(minute / 60) % 24
 const dayText = (lang: "ar" | "en", day: string): string =>
   new Intl.DateTimeFormat(`${LOCALES[lang]}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
 
-/** A café's message in one language, the same on Apple and Google passes: the day it was sent, then its text. */
-export const messageText = (lang: "ar" | "en", message: CardMessage): string => `${dayText(lang, message.sentDay)} · ${message.body}`;
+/**
+ * A café's message in one language, the same on Apple and Google passes: the day it was sent, with the time when it is
+ * not the card's first message that day (CardMessage.sentTime), then its text.
+ */
+export const messageText = (lang: "ar" | "en", message: CardMessage): string =>
+  `${dayText(lang, message.sentDay)}${message.sentTime === null ? "" : `${lang === "ar" ? "،" : ","} ${message.sentTime}`} · ${message.body}`;
 
 /**
  * An offer's text in one language (AC 14), the same on Apple and Google passes: the headline ("Afternoon espresso · 20%

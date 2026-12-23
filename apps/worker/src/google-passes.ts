@@ -41,8 +41,8 @@ export interface GooglePassSettings {
  * adds the message that notifies (AC 14), unless the card's Apple pass is on a device (Wallet tells that one itself,
  * and AC 14 counts per card). The pass records it before the write, so a retry, or a write whose answer was lost,
  * never notifies twice; a failed one does not notify at all (logged; the offer still shows). The café's message is
- * shown on every current object and notifies in the same way (message_notified_at), but only when the offer does not
- * notify in the same write: a card is never given two notifications by one write.
+ * shown on every current object and notifies in the same way (message_notified_at). One write carries one notifying
+ * message: when both are due, the offer's goes first and the object is written once more for the café's.
  */
 export async function writeGooglePass(
   db: Kysely<Database>,
@@ -136,14 +136,14 @@ export async function writeGooglePass(
     await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ offer_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
   }
   const message = current ? found.message : undefined;
-  // The same rules for the café's message, and only when the offer does not notify in this write (the offer wins).
-  const notifyMessage =
-    !notify &&
+  // The same rules for the café's message, which waits for a write of its own when the offer notifies in this one.
+  const messageDue =
     message !== undefined &&
     message.mayNotify &&
     !found.appleOnDevice &&
     pass.created_at < message.sentAt &&
     (pass.message_notified_at === null || pass.message_notified_at < message.sentAt);
+  const notifyMessage = messageDue && !notify;
   if (notifyMessage) {
     await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ message_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
   }
@@ -175,5 +175,9 @@ export async function writeGooglePass(
     throw error;
   }
   logger.info({ result, notified: notify || notifyMessage }, "google pass written");
+  if (notify && messageDue && result === "updated") {
+    // The offer is recorded as told now, so this second write notifies for the message, and there is no third.
+    return writeGooglePass(db, wallet, settings, logger, job);
+  }
   return { result };
 }

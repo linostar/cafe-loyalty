@@ -1,3 +1,4 @@
+import { NOTIFICATIONS_PER_DAY } from "@cafe-loyalty/shared";
 import { queueChangedPasses, withCafe, type Database, type PgBoss } from "@cafe-loyalty/db";
 import { sql, type Kysely } from "kysely";
 import type { Logger } from "pino";
@@ -17,8 +18,9 @@ export const MESSAGES_BATCH = 500;
  * MESSAGES_BATCH cards, holding the café's row like the campaign announcer and the win-back job, so the three share
  * AC 14's daily cap without racing. A batch locks the café, takes the café's oldest unfinished message whose send day
  * has come, at any hour of the café's day, and gives it to the next cards opted in to offers that have no row for it.
- * A card's row notifies only when the card was not told of a campaign, given a welcome-back offer or notified by another message today in the café's time
- * zone; the campaign announcer and the win-back job in turn skip a card a message notified today. The cards' passes
+ * A card's row notifies only when the card was notified fewer than NOTIFICATIONS_PER_DAY times today in the café's time
+ * zone, by a campaign, a welcome-back offer or another message; the campaign announcer and the win-back job in turn skip
+ * a card a message notified today, so what the system sends by rule never uses up the owner's messages. The cards' passes
  * are queued in the same transaction (a trigger marks them). The batch that reaches the last card finishes the
  * message with the counts of the cards that have a pass on a device (Google, or Apple with a registration) and of
  * those notified.
@@ -53,6 +55,7 @@ export async function sendCafeMessages(
             .where("finished_at", "is", null)
             .where(sql<boolean>`send_day <= ${cafe.today}::date`)
             .orderBy("send_day")
+            .orderBy("day_slot")
             .limit(1)
             .executeTakeFirst();
           if (message === undefined) {
@@ -61,10 +64,11 @@ export async function sendCafeMessages(
           const { rows: inserted } = await sql<{ card_id: string }>`
             INSERT INTO card_messages (cafe_id, message_id, card_id, notify, created_at)
             SELECT cards.cafe_id, ${message.id}::uuid, cards.id,
-                   -- Told of a campaign, given a welcome-back offer or notified by a message today: shown silently (AC 14).
-                   NOT EXISTS (SELECT 1 FROM campaign_announcements a WHERE a.card_id = cards.id AND a.announced_at >= d.day_start)
-                   AND NOT EXISTS (SELECT 1 FROM card_lapses l WHERE l.card_id = cards.id AND l.offered_at >= d.day_start)
-                   AND NOT EXISTS (SELECT 1 FROM card_messages m WHERE m.card_id = cards.id AND m.notify AND m.created_at >= d.day_start),
+                   -- Notified as often as a card may be in a day, by campaigns, welcome-back offers and messages: shown silently (AC 14).
+                   (SELECT count(*) FROM campaign_announcements a WHERE a.card_id = cards.id AND a.announced_at >= d.day_start)
+                   + (SELECT count(*) FROM card_lapses l WHERE l.card_id = cards.id AND l.offered_at >= d.day_start)
+                   + (SELECT count(*) FROM card_messages m WHERE m.card_id = cards.id AND m.notify AND m.created_at >= d.day_start)
+                   < ${NOTIFICATIONS_PER_DAY}::int,
                    -- The time of this read, not of the transaction's start (the column's default now()): a card that opted in
                    -- after the transaction began but before this read must not get a row older than its opt-in, which
                    -- loadCardMessage would then never let notify.

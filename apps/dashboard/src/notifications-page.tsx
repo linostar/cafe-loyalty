@@ -19,16 +19,16 @@ const AR = {
   "Send a short message to your customers' wallet cards.": "أرسل رسالة قصيرة إلى بطاقات المحفظة لدى الزبائن.",
   "The message goes to customers who accepted offers and have your card in Apple Wallet or Google Wallet.":
     "تصل الرسالة إلى الزبائن الذين وافقوا على العروض ولديهم بطاقتك في Apple Wallet أو Google Wallet.",
-  "A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.":
-    "الزبون الذي وصله إشعار اليوم يرى الرسالة على البطاقة، لكن لا يصله إشعار على شاشة القفل.",
-  "You can send one message a day.": "يمكنك إرسال رسالة واحدة في اليوم.",
+  "A customer who already got 2 notifications today sees the message on the card, but gets no lock-screen notification.":
+    "الزبون الذي وصله إشعاران اليوم يرى الرسالة على البطاقة، لكن لا يصله إشعار على شاشة القفل.",
+  "You can send up to 2 messages a day. The card shows the newest one.": "يمكنك إرسال رسالتين في اليوم كحد أقصى. تظهر على البطاقة أحدث رسالة.",
   "New message": "رسالة جديدة",
   Message: "الرسالة",
   "Plain text, 1 to 150 characters. Customers see it as you write it.": "نص عادي، من 1 إلى 150 حرفاً. يراه الزبائن كما تكتبه.",
   "{count} of 150 characters": "{count} من 150 حرفاً",
   Send: "إرسال",
   "The message is being sent to your customers.": "يجري إرسال الرسالة إلى زبائنك.",
-  "You already sent a message for {day}. You can send the next one from {time}.": "سبق أن أرسلت رسالة ليوم {day}. يمكنك إرسال الرسالة التالية ابتداءً من {time}.",
+  "You already sent 2 messages for {day}. You can send the next one from {time}.": "سبق أن أرسلت رسالتين ليوم {day}. يمكنك إرسال الرسالة التالية ابتداءً من {time}.",
   "Your café's plan is suspended. You cannot send messages.": "خطة مقهاك موقوفة. لا يمكنك إرسال الرسائل.",
   "Your last message is still going out. You can send the next one once it is sent.": "رسالتك الأخيرة لا تزال قيد الإرسال. يمكنك إرسال الرسالة التالية بعد أن تُرسل.",
   "Sent messages": "الرسائل المرسلة",
@@ -65,12 +65,12 @@ const SEND_AGAIN_TO = {
   },
 };
 
-/** The list loads again this often while a message is unfinished or an earlier day's message blocks (see the page). */
+/** The list loads again this often while a message is unfinished or blocks the next one (see the page). */
 const REFRESH_MS = 60 * 1000;
 
 const STATES = { waiting: "Waiting", sending: "Sending", sent: "Sent" } as const;
 
-/** `/notifications`: the owner's short messages to the customers' wallet cards, one a day, with the messages sent so far. */
+/** `/notifications`: the owner's short messages to the customers' wallet cards, up to two a day, with the messages sent so far. */
 export function NotificationsPage() {
   const t = useT(AR);
   const api = useApiText();
@@ -134,7 +134,7 @@ export function NotificationsPage() {
 
   // What the list shows can change with no action of the owner: a message gets sent, and the café's midnight opens the
   // next send day. One timer, set again by each reload (and by a change in what is waited for): at `nextSendAt`, and about
-  // every minute while a message is unfinished or an earlier day's message blocks (no time is known then). A reload
+  // every minute while a message is unfinished or blocks the next one (no time is known then). A reload
   // sets no loading state and replaces only the list, so the draft, the focus and the status regions stay as they are.
   const nextSendAt = data?.nextSendAt ?? null;
   const unfinished = data !== null && (data.items.some((item) => item.state !== "sent") || (data.blocked === "sent_for_day" && data.nextSendAt === null));
@@ -160,10 +160,10 @@ export function NotificationsPage() {
     };
   }, [nextSendAt, unfinished, reloadKey]);
 
-  // A draft the page no longer shows cannot be seen, changed or sent: the day's message was taken (a past message sent
-  // again, a send from another tab or phone). It is dropped, and with it the question before leaving (state set during
-  // this render, as above).
-  if (data !== null && data.blocked !== "none" && (text !== "" || unsaved.dirty || problem !== null)) {
+  // A draft the page no longer shows cannot be seen, changed or sent: the day's last message was taken (a past message
+  // sent again, a send from another tab or phone). It is dropped, and with it the question before leaving (state set
+  // during this render, as above). While a message is only still going out the draft is kept: the box comes back with it.
+  if (data !== null && (data.blocked === "suspended" || data.nextSendAt !== null) && (text !== "" || unsaved.dirty || problem !== null)) {
     setText("");
     // Its error goes with it: the box, when it comes back, is empty and has nothing wrong.
     setProblem(null);
@@ -240,12 +240,12 @@ export function NotificationsPage() {
         ) : data.blocked === "suspended" ? (
           <p>{t("Your café's plan is suspended. You cannot send messages.")}</p>
         ) : data.nextSendAt === null ? (
-          // An unfinished message of an earlier day blocks: the next send waits for it, not for a time.
+          // Only a message still going out blocks: the next send waits for it, not for a time.
           <p>{t("Your last message is still going out. You can send the next one once it is sent.")}</p>
         ) : (
           // The café's midnight that ends the day taken: the café's date a millisecond before it is the day.
           <p>
-            {t("You already sent a message for {day}. You can send the next one from {time}.", {
+            {t("You already sent 2 messages for {day}. You can send the next one from {time}.", {
               day: dateFormat(lang, { dateStyle: "medium", timeZone: data.timeZone }).format(new Date(Date.parse(data.nextSendAt) - 1)),
               time: time.format(new Date(data.nextSendAt)),
             })}
@@ -337,8 +337,8 @@ export function NotificationsPage() {
       <p className="page-intro">{t("Send a short message to your customers' wallet cards.")}</p>
       <ul>
         <li>{t("The message goes to customers who accepted offers and have your card in Apple Wallet or Google Wallet.")}</li>
-        <li>{t("A customer who already got a notification today sees the message on the card, but gets no lock-screen notification.")}</li>
-        <li>{t("You can send one message a day.")}</li>
+        <li>{t("A customer who already got 2 notifications today sees the message on the card, but gets no lock-screen notification.")}</li>
+        <li>{t("You can send up to 2 messages a day. The card shows the newest one.")}</li>
       </ul>
       <Notice>{done ? t("The message is being sent to your customers.") : null}</Notice>
       <FormError message={error} />

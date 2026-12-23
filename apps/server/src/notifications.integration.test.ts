@@ -52,6 +52,11 @@ async function messageJobs(cafeId: string): Promise<number> {
   return Number(rows[0]?.count);
 }
 
+/** The café's messages are sent, as the worker marks them once every card has them. */
+async function finishAll(cafeId: string): Promise<void> {
+  await context.admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1 AND finished_at IS NULL", [cafeId]);
+}
+
 /** The café's messages, newest first. */
 async function storedMessages(cafeId: string) {
   const { rows } = await context.admin.query<{ id: string; body: string; send_day: string; resent_from: string | null; created_by: string }>(
@@ -69,6 +74,9 @@ async function auditRows(cafeId: string) {
   return rows;
 }
 
+const FULL = "You already sent 2 messages for that day. You can send up to 2 messages a day.";
+const GOING_OUT = "Your last message is still going out. You can send the next one once it is sent.";
+
 const pageOf = (response: LightMyRequestResponse) => response.json<NotificationsPage>();
 
 describe("push notifications (owner messages)", () => {
@@ -83,7 +91,9 @@ describe("push notifications (owner messages)", () => {
       total: 1,
       page: 1,
       pageSize: 20,
+      // Not the day's last one: the next waits for this one, not for a time.
       blocked: "sent_for_day",
+      nextSendAt: null,
     });
     const today = await localDate(owner.cafeId);
     const stored = await storedMessages(owner.cafeId);
@@ -94,20 +104,38 @@ describe("push notifications (owner messages)", () => {
     expect(JSON.stringify(audits[0]?.changes)).not.toContain("Closed on Friday");
   });
 
-  it("stores a message sent at 21:00 café time for today, and refuses a second one that day without queuing a job", async () => {
+  it("stores two messages sent at 21:00 café time for today, the second once the first is sent, and refuses a third that day without queuing a job", async () => {
     const { owner, post } = await notificationsApp(21);
     const first = await post("/api/notifications", { text: "Evening news" });
     expect(first.statusCode).toBe(201);
     const today = await localDate(owner.cafeId);
-    expect(pageOf(first)).toMatchObject({ total: 1, items: [{ text: "Evening news", sendDay: today }], blocked: "sent_for_day", nextSendAt: await nextMidnight(owner.cafeId) });
+    expect(pageOf(first)).toMatchObject({ total: 1, items: [{ text: "Evening news", sendDay: today }], blocked: "sent_for_day", nextSendAt: null });
     expect(await storedMessages(owner.cafeId)).toMatchObject([{ body: "Evening news", send_day: today }]);
     expect(await messageJobs(owner.cafeId)).toBe(1);
-    const second = await post("/api/notifications", { text: "One too many" });
-    expect(second.statusCode).toBe(409);
-    expect(second.json()).toMatchObject({ code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day." });
-    expect(await storedMessages(owner.cafeId)).toHaveLength(1);
-    // The refused send rolled back: no job of its own.
-    expect(await messageJobs(owner.cafeId)).toBe(1);
+    // Before the worker has sent it: the next one would take its place on the passes.
+    const early = await post("/api/notifications", { text: "Too soon" });
+    expect(early.statusCode).toBe(409);
+    expect(early.json()).toMatchObject({ code: "CONFLICT", message: GOING_OUT });
+    await finishAll(owner.cafeId);
+    const second = await post("/api/notifications", { text: "Last orders" });
+    expect(second.statusCode).toBe(201);
+    expect(pageOf(second)).toMatchObject({
+      total: 2,
+      items: [
+        { text: "Last orders", sendDay: today, state: "waiting" },
+        { text: "Evening news", sendDay: today, state: "sent" },
+      ],
+      blocked: "sent_for_day",
+      nextSendAt: await nextMidnight(owner.cafeId),
+    });
+    expect(await messageJobs(owner.cafeId)).toBe(2);
+    await finishAll(owner.cafeId);
+    const third = await post("/api/notifications", { text: "One too many" });
+    expect(third.statusCode).toBe(409);
+    expect(third.json()).toMatchObject({ code: "CONFLICT", message: FULL });
+    expect(await storedMessages(owner.cafeId)).toHaveLength(2);
+    // The refused sends rolled back: no jobs of their own.
+    expect(await messageJobs(owner.cafeId)).toBe(2);
   });
 
   it("stores the message without a job when the server has no job queue, for the worker's 5-minute run to send", async () => {
@@ -117,14 +145,48 @@ describe("push notifications (owner messages)", () => {
     expect(await messageJobs(owner.cafeId)).toBe(0);
   });
 
-  it("refuses a second message for the same send day with CONFLICT, also when two arrive together", async () => {
+  it("saves one of two messages that arrive together, for the day's first place and again for its last", async () => {
     const { owner, post } = await notificationsApp();
-    const [first, second] = await Promise.all([post("/api/notifications", { text: "One" }), post("/api/notifications", { text: "Two" })]);
-    expect([first.statusCode, second.statusCode].sort()).toEqual([201, 409]);
-    expect((first.statusCode === 409 ? first : second).json()).toMatchObject({ code: "CONFLICT", message: "You already sent a message for that day. You can send one message a day." });
-    expect(await storedMessages(owner.cafeId)).toHaveLength(1);
-    expect(await auditRows(owner.cafeId)).toHaveLength(1);
-    expect(await messageJobs(owner.cafeId)).toBe(1);
+    for (const [saved, refusal] of [
+      [1, GOING_OUT],
+      [2, FULL],
+    ] as const) {
+      const [first, second] = await Promise.all([post("/api/notifications", { text: "One" }), post("/api/notifications", { text: "Two" })]);
+      expect([first.statusCode, second.statusCode].sort()).toEqual([201, 409]);
+      expect((first.statusCode === 409 ? first : second).json()).toMatchObject({ code: "CONFLICT", message: refusal });
+      expect(await storedMessages(owner.cafeId)).toHaveLength(saved);
+      expect(await auditRows(owner.cafeId)).toHaveLength(saved);
+      expect(await messageJobs(owner.cafeId)).toBe(saved);
+      await finishAll(owner.cafeId);
+    }
+  });
+
+  it("counts the messages of the café's own day: yesterday's two leave room for two today", async () => {
+    // 01:00 in the café: for most of the world's clocks, UTC's among them for half the day, it is still yesterday.
+    const { owner, post, get } = await notificationsApp(1);
+    for (const text of ["One", "Two"]) {
+      expect((await post("/api/notifications", { text })).statusCode).toBe(201);
+      await finishAll(owner.cafeId);
+    }
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: await nextMidnight(owner.cafeId) });
+    await context.admin.query("UPDATE app.cafe_messages SET send_day = send_day - 1 WHERE cafe_id = $1", [owner.cafeId]);
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "none", nextSendAt: null });
+    for (const text of ["Three", "Four"]) {
+      expect((await post("/api/notifications", { text })).statusCode).toBe(201);
+      await finishAll(owner.cafeId);
+    }
+    expect((await post("/api/notifications", { text: "Five" })).json()).toMatchObject({ code: "CONFLICT", message: FULL });
+  });
+
+  it("sends today's first message again as the day's second, and then no more", async () => {
+    const { owner, post } = await notificationsApp();
+    const sourceId = pageOf(await post("/api/notifications", { text: "Closed on Friday" })).items[0]?.id ?? "missing";
+    await finishAll(owner.cafeId);
+    const again = await post(`/api/notifications/${sourceId}/resend`, {});
+    expect(again.statusCode).toBe(201);
+    expect(await storedMessages(owner.cafeId)).toMatchObject([{ body: "Closed on Friday", resent_from: sourceId }, { id: sourceId }]);
+    await finishAll(owner.cafeId);
+    expect((await post(`/api/notifications/${sourceId}/resend`, {})).json()).toMatchObject({ code: "CONFLICT", message: FULL });
   });
 
   it("refuses a suspended café with CONFLICT and says so in the list", async () => {
@@ -220,17 +282,21 @@ describe("push notifications (owner messages)", () => {
     expect(page2.items).toHaveLength(1);
   });
 
-  it("tells when the next message can be sent: the café's next local midnight, also once the message is sent", async () => {
+  it("tells when the next message can be sent: once the first is sent, and after the second at the café's next local midnight", async () => {
     const { owner, post, get } = await notificationsApp();
     expect(await get().then(pageOf)).toMatchObject({ items: [], total: 0, blocked: "none", nextSendAt: null });
     await post("/api/notifications", { text: "Today's news" });
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: null });
+    await finishAll(owner.cafeId);
+    expect(await get().then(pageOf)).toMatchObject({ blocked: "none", nextSendAt: null });
+    await post("/api/notifications", { text: "More news" });
     const midnight = await nextMidnight(owner.cafeId);
     // 11 to 12 hours on from the café's 12:xx (fixed-offset zones have no daylight saving); 10 as the lower bound, as the
     // UTC hour can turn between the café's zone being set and this read.
     expect(Date.parse(midnight) - Date.now()).toBeGreaterThan(10 * 60 * 60 * 1000);
     expect(Date.parse(midnight) - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
     expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: midnight });
-    await context.admin.query("UPDATE app.cafe_messages SET finished_at = now(), recipients = 0, notified = 0 WHERE cafe_id = $1", [owner.cafeId]);
+    await finishAll(owner.cafeId);
     expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: midnight });
   });
 
@@ -242,7 +308,7 @@ describe("push notifications (owner messages)", () => {
     await context.admin.query("UPDATE app.cafe_messages SET send_day = send_day - 1 WHERE cafe_id = $1", [owner.cafeId]);
     for (const response of [await post("/api/notifications", { text: "Next news" }), await post(`/api/notifications/${firstId}/resend`, {})]) {
       expect(response.statusCode).toBe(409);
-      expect(response.json()).toMatchObject({ code: "CONFLICT", message: "Your last message is still going out. You can send the next one once it is sent." });
+      expect(response.json()).toMatchObject({ code: "CONFLICT", message: GOING_OUT });
     }
     expect(await get().then(pageOf)).toMatchObject({ blocked: "sent_for_day", nextSendAt: null });
     expect(await storedMessages(owner.cafeId)).toHaveLength(1);

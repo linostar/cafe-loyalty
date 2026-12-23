@@ -27,7 +27,7 @@ const content: ApplePassContent = {
   reviewUrl: null,
 };
 
-const message = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", mayNotify: true };
+const message = { messageId: "7a1c1a52-7c55-4a0e-9a5e-0d4c1b2a3f77", body: "Closed on Friday", sentAt: new Date("2026-12-10T09:00:00Z"), sentDay: "2026-12-10", sentTime: null, mayNotify: true };
 
 const offer = {
   kind: "campaign" as const,
@@ -114,6 +114,10 @@ describe("buildApplePass", () => {
     expect(text("ar.lproj/pass.strings")).toContain('"message_label" = "رسالة من المقهى";');
     const silent = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, mayNotify: false } })).json;
     expect(JSON.stringify(silent)).not.toContain("changeMessage");
+    // The day's second message with the same text: a changed value, so Wallet notifies again.
+    const second = open(await buildApplePass(apple, "https://card.example.test", { ...content, message: { ...message, sentTime: "16:30" } }));
+    expect(second.text("en.lproj/pass.strings")).toContain('"message_value" = "December 10, 16:30 · Closed on Friday";');
+    expect(second.json).toMatchObject({ storeCard: { backFields: [{ key: "stamps" }, { key: "message", changeMessage: "message_change" }, { key: "about" }] } });
   });
 
   it("shows no message field without a message or on a voided pass, and keeps the message field's change message beside an offer that does not notify", async () => {

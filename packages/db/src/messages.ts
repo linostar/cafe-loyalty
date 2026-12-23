@@ -10,6 +10,12 @@ export interface CardMessage {
   sentAt: Date;
   /** The send's date in the café's time zone (YYYY-MM-DD). */
   sentDay: string;
+  /**
+   * The send's time in the café's time zone (HH:MM), only when the card got an earlier message that day, else null. It
+   * makes the day's second message read differently from the first when the owner sends the same text again: Apple Wallet
+   * notifies only when a field's value changes.
+   */
+  sentTime: string | null;
   /** Whether a pass build may notify for it. */
   mayNotify: boolean;
 }
@@ -35,6 +41,12 @@ export async function loadCardMessage(trx: Transaction<Database>, cardId: string
       "cafe_messages.body",
       "card_messages.created_at",
       sql<string>`to_char(card_messages.created_at AT TIME ZONE cafes.time_zone, 'YYYY-MM-DD')`.as("sent_day"),
+      sql<string | null>`CASE WHEN EXISTS (
+          SELECT 1 FROM card_messages earlier
+           WHERE earlier.card_id = card_messages.card_id
+             AND earlier.created_at < card_messages.created_at
+             AND earlier.created_at >= date_trunc('day', card_messages.created_at AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone
+        ) THEN to_char(card_messages.created_at AT TIME ZONE cafes.time_zone, 'HH24:MI') END`.as("sent_time"),
       sql<boolean>`card_messages.notify
         AND card_messages.created_at >= date_trunc('day', now() AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone
         AND ${optedInAt} <= card_messages.created_at`.as("may_notify"),
@@ -44,5 +56,5 @@ export async function loadCardMessage(trx: Transaction<Database>, cardId: string
     .orderBy("card_messages.message_id")
     .limit(1)
     .executeTakeFirst();
-  return row && { messageId: row.id, body: row.body, sentAt: row.created_at, sentDay: row.sent_day, mayNotify: row.may_notify };
+  return row && { messageId: row.id, body: row.body, sentAt: row.created_at, sentDay: row.sent_day, sentTime: row.sent_time, mayNotify: row.may_notify };
 }
