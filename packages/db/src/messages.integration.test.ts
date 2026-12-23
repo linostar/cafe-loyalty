@@ -119,6 +119,14 @@ describe("loadCardMessage", () => {
     await addMessage(cafeId, cardId, "Fresh croissants", "2026-12-11", { createdAt: "2026-12-10T14:30:00Z", slot: 2 });
     expect(await load(cafeId, cardId)).toMatchObject({ sentDay: "2026-12-11", sentTime: "04:30" });
   });
+
+  it("counts both hours of a midnight that a clock change repeats as the same day", async () => {
+    // Havana's clocks go back from 01:00 to 00:00 on November 7, 2027: 04:15 and 05:15 UTC are both 00:15 there.
+    const { cafeId, cardId } = await setUp("America/Havana");
+    await addMessage(cafeId, cardId, "Fresh croissants", "2027-11-07", { createdAt: "2027-11-07T04:15:00Z" });
+    await addMessage(cafeId, cardId, "Fresh croissants", "2027-11-07", { createdAt: "2027-11-07T05:15:00Z", slot: 2 });
+    expect(await load(cafeId, cardId)).toMatchObject({ sentDay: "2027-11-07", sentTime: "00:15" });
+  });
 });
 
 describe("cafe_messages", () => {

@@ -935,7 +935,7 @@ describe("job queue", () => {
     expect(wallet.saved.at(-1)?.object.textModulesData.some((module) => module.id === "message")).toBe(true);
   });
 
-  it("notifies a Google pass again for the day's second message, once", async () => {
+  it("notifies a Google pass again for the day's second message, once, also when it was sent while the first was being written", async () => {
     const { cafeId, cardId, passId, messageId } = await messagedGooglePass();
     const wallet = new FakeGoogleWallet();
     const write = () => writeGooglePass(db.app.db, wallet, GOOGLE, pino({ level: "silent" }), { cafeId, passId });
@@ -945,7 +945,12 @@ describe("job queue", () => {
       [cafeId, randomUUID()],
     );
     const second = rows[0]?.id ?? "missing";
-    await admin.query("INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify) VALUES ($1, $2, $3, true)", [cafeId, second, cardId]);
+    // A millisecond after the first, so before the first's write was recorded.
+    await admin.query(
+      `INSERT INTO app.card_messages (cafe_id, message_id, card_id, notify, created_at)
+       SELECT cafe_id, $2::uuid, card_id, true, created_at + interval '1 millisecond' FROM app.card_messages WHERE message_id = $1::uuid AND card_id = $3::uuid`,
+      [messageId, second, cardId],
+    );
     await write();
     await write();
     expect(wallet.saved.map((save) => save.message?.id)).toEqual([`message-${messageId}`, `message-${second}`, undefined]);

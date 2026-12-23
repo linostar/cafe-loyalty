@@ -145,7 +145,8 @@ export async function writeGooglePass(
     (pass.message_notified_at === null || pass.message_notified_at < message.sentAt);
   const notifyMessage = messageDue && !notify;
   if (notifyMessage) {
-    await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ message_notified_at: sql<Date>`now()` }).where("id", "=", job.passId).execute());
+    // The message's own time, not now: the day's second message may have been sent since this job read the first.
+    await withCafe(db, job.cafeId, (trx) => trx.updateTable("google_passes").set({ message_notified_at: message.sentAt }).where("id", "=", job.passId).execute());
   }
   const object = googleLoyaltyObject(settings.issuerId, {
     cafeId: job.cafeId,

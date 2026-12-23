@@ -45,7 +45,7 @@ export async function loadCardMessage(trx: Transaction<Database>, cardId: string
           SELECT 1 FROM card_messages earlier
            WHERE earlier.card_id = card_messages.card_id
              AND earlier.created_at < card_messages.created_at
-             AND earlier.created_at >= date_trunc('day', card_messages.created_at AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone
+             AND (earlier.created_at AT TIME ZONE cafes.time_zone)::date = (card_messages.created_at AT TIME ZONE cafes.time_zone)::date
         ) THEN to_char(card_messages.created_at AT TIME ZONE cafes.time_zone, 'HH24:MI') END`.as("sent_time"),
       sql<boolean>`card_messages.notify
         AND card_messages.created_at >= date_trunc('day', now() AT TIME ZONE cafes.time_zone) AT TIME ZONE cafes.time_zone
