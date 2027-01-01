@@ -18,6 +18,10 @@ export const landingUrlSchema = originSchema("landing page", "https://loyaltyeve
 
 const APPLE_KEYS = ["APPLE_PASS_TYPE_ID", "APPLE_TEAM_ID", "APPLE_PASS_CERTIFICATE", "APPLE_PASS_KEY", "APPLE_WWDR_CERTIFICATE"] as const;
 
+/** An address alone, or after a name that is plain text or wholly in double quotes. */
+const EMAIL_FROM_PATTERN =
+  /^(?:(?:"[^"\\<>]*"\s*|[^<>@"()]*)<[^<>@\s"(),:;\\[\]]+@[^<>@\s"(),:;\\[\].]+(?:\.[^<>@\s"(),:;\\[\].]+)+>|[^<>@\s"(),:;\\[\]]+@[^<>@\s"(),:;\\[\].]+(?:\.[^<>@\s"(),:;\\[\].]+)+)$/;
+
 const serverEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]),
   HOST: z.string().min(1),
@@ -72,10 +76,13 @@ const serverEnvSchema = z.object({
   /** SMTP login; leave both unset only for a local mail catcher (not allowed in production). */
   SMTP_USER: z.string().min(1).optional(),
   SMTP_PASSWORD: z.string().min(1).optional(),
-  /** Sender, for example `Cafe Loyalty <no-reply@example.com>`. */
+  /**
+   * Sender, for example `Cafe Loyalty <no-reply@example.com>`. Only what nodemailer can send from: it refuses each
+   * email, not the start, for a name with @, quotes or parentheses (unless the whole name is in double quotes).
+   */
   EMAIL_FROM: z
     .string()
-    .regex(/^(?:[^<>]*<[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+>|[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)$/, "Use an address, such as Cafe Loyalty <no-reply@example.com>."),
+    .regex(EMAIL_FROM_PATTERN, "Use an address, such as Cafe Loyalty <no-reply@example.com>."),
   /**
    * Apple Wallet (AC 10, 11): all five, or none for no Apple passes. The pass type identifier and team id from the
    * Apple developer account, the pass type certificate and its key (which also sign the worker in to APNs), and
