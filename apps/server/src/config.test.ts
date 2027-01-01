@@ -123,6 +123,25 @@ describe("loadServerConfig", () => {
     expect(loadServerConfig({ ...valid, EMAIL_FROM: "no-reply@example.com" }).EMAIL_FROM).toBe("no-reply@example.com");
   });
 
+  it.each([
+    "Cafe @ Tripoli <no-reply@example.com>",
+    "info@cafe.com <no-reply@example.com>",
+    '"no-reply@example.com"',
+    "Cafe (Tripoli <no-reply@example.com>",
+    'Cafe "Tripoli <no-reply@example.com>',
+    "Cafe <no-reply@example..com>",
+    "Cafe <no,reply@example.com>",
+  ])("refuses a sender nodemailer cannot send from: %s", (from) => {
+    expect(() => loadServerConfig({ ...valid, EMAIL_FROM: from })).toThrow(/EMAIL_FROM/);
+  });
+
+  it.each(['"Cafe @ Tripoli" <no-reply@example.com>', "Joe's Café, Tripoli <no-reply@mail.example.com>", "مقهى <no-reply@example.com>"])(
+    "accepts a sender nodemailer can send from: %s",
+    (from) => {
+      expect(loadServerConfig({ ...valid, EMAIL_FROM: from }).EMAIL_FROM).toBe(from);
+    },
+  );
+
   it("needs the operator's name on one line, trimmed", () => {
     expect(loadServerConfig({ ...valid, OPERATOR_NAME: "  Najjar Software SAL " }).OPERATOR_NAME).toBe("Najjar Software SAL");
     expect(loadServerConfig({ ...valid, OPERATOR_NAME: "☕".repeat(100) }).OPERATOR_NAME).toHaveLength(100);
