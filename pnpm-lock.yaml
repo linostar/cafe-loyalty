@@ -269,8 +269,8 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
       pg-boss:
-        specifier: ^12.42.2
-        version: 12.42.2(@opentelemetry/api@1.9.1)
+        specifier: ^12.43.0
+        version: 12.43.0(@opentelemetry/api@1.9.1)
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -2187,8 +2187,8 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  pg-boss@12.42.2:
-    resolution: {integrity: sha512-5Wodr479J/aC+ishCkv4dl7WodjNFCUB8dWNHYrkBGIKaG7rg8BDWufP0tADGRkxsZukMkEUk8IJxybDqnFF/Q==}
+  pg-boss@12.43.0:
+    resolution: {integrity: sha512-24nRSYpLbPaIzHJ4xyRlfSUDX2UvLcs9QKzZe9sq5uWL15Yh6d/LJXD4NftdhoKZM0qvmbv3QEHamAGBPEB/ng==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -4597,7 +4597,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  pg-boss@12.42.2(@opentelemetry/api@1.9.1):
+  pg-boss@12.43.0(@opentelemetry/api@1.9.1):
     dependencies:
       '@opentelemetry/api': 1.9.1
       cron-parser: 5.10.7
